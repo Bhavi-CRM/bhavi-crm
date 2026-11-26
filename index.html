@@ -1000,6 +1000,11 @@ tr:hover td{background:#f8fafc;}
             <input id="dr-cust-reject" type="number" min="0" value="0" style="width:60px;border:1px solid #fca5a5;border-radius:6px;padding:4px 8px;font-size:15px;font-weight:800;color:#991b1b;text-align:center;outline:none;background:#fff;">
           </div>
         </div>
+        <!-- Other Work done today (auto from Other Work page) — all engineers -->
+        <div id="dr-otherwork-section" style="background:#f5f3ff;border-radius:8px;padding:8px 14px;margin-top:8px;display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:12px;font-weight:600;color:#5b21b6;">🚚 Other Work Done (Today, Auto)</span>
+            <input id="dr-other-work" type="number" min="0" value="0" readonly style="width:60px;border:1px solid #c4b5fd;border-radius:6px;padding:4px 8px;font-size:15px;font-weight:800;color:#5b21b6;text-align:center;outline:none;background:#fff;">
+        </div>
         <!-- Site Visits — ENG002 only (Automation) -->
         <div id="dr-sitevisit-section" style="display:none;background:#fff7ed;border-radius:8px;padding:8px 14px;margin-top:8px;justify-content:space-between;align-items:center;">
             <span style="font-size:12px;font-weight:600;color:#9a3412;">🏗️ Site Visits (Today, Auto)</span>
@@ -4654,6 +4659,14 @@ async function _getTodaysTopEngineers(){
   (visits||[]).forEach(function(v){
     var k=v.created_by;if(!k)return;
     if(!counts[k]){var eng=(allEngineers||[]).find(function(e){return e.eng_id===k;});counts[k]={name:eng?eng.name:k,count:0};}
+    counts[k].count++;
+  });
+  // Other Work finished today (Cart Delivery, Collection, Bank Work…) counts
+  // as a completed visit for the engineer, same as a site visit.
+  var fts=await sb('field_tasks','GET',null,'?status=eq.Done&done_date=eq.'+date+'&select=assigned_to,assigned_name').catch(function(){return[];});
+  (fts||[]).forEach(function(f){
+    var k=f.assigned_to;if(!k)return;
+    if(!counts[k]){var eng=(allEngineers||[]).find(function(e){return e.eng_id===k;});counts[k]={name:f.assigned_name||(eng?eng.name:k),count:0};}
     counts[k].count++;
   });
   return Object.keys(counts).map(function(k){return counts[k];}).filter(function(c){return c.count>0;}).sort(function(a,b){return b.count-a.count;});
@@ -17049,7 +17062,7 @@ async function loadMyReport(){
     var engId=currentUser.eng_id||currentUser.user_id;
     var tickets=await sbAll('tickets','?assigned_to=eq.'+encodeURIComponent(engId)+'&select=id,status,call_type,timeline');
     var byDate={};
-    function ensure(d){if(!byDate[d])byDate[d]={w:0,ow:0,pending:0,invoice:0};return byDate[d];}
+    function ensure(d){if(!byDate[d])byDate[d]={w:0,ow:0,pending:0,invoice:0,work:0};return byDate[d];}
     (tickets||[]).forEach(function(t){
       var isW=t.call_type&&(t.call_type==='Warranty'||t.call_type==='Warranty Repeat'||t.call_type==='AMC');
       if(MYRPT_DONE_STATUSES.indexOf(t.status)!==-1){
@@ -17061,17 +17074,23 @@ async function loadMyReport(){
       }
       myRptInvoiceDates(t).forEach(function(d3){if(d3>=from&&d3<=to)ensure(d3).invoice++;});
     });
+    // Other Work (field_tasks) Done by this engineer — counts as work done
+    try{
+      var _myFts=await sbAll('field_tasks','?assigned_to=eq.'+encodeURIComponent(engId)+'&status=eq.Done&done_date=gte.'+from+'&done_date=lte.'+to+'&select=id,done_date');
+      (_myFts||[]).forEach(function(f){if(f.done_date)ensure(f.done_date).work++;});
+    }catch(_e){}
     var dates=[];
     var cur=new Date(from+'T00:00:00');
     var end=new Date(to+'T00:00:00');
     while(cur<=end){dates.push(cur.toLocaleDateString('en-CA'));cur.setDate(cur.getDate()+1);}
-    var totW=0,totOW=0,totPending=0,totInvoice=0;
+    var totW=0,totOW=0,totPending=0,totInvoice=0,totWork=0;
     var rowsHtml=dates.map(function(d){
-      var row=byDate[d]||{w:0,ow:0,pending:0,invoice:0};
-      totW+=row.w;totOW+=row.ow;totPending+=row.pending;totInvoice+=row.invoice;
-      var closedTotal=row.w+row.ow;
+      var row=byDate[d]||{w:0,ow:0,pending:0,invoice:0,work:0};
+      totW+=row.w;totOW+=row.ow;totPending+=row.pending;totInvoice+=row.invoice;totWork+=row.work;
+      var closedTotal=row.w+row.ow+row.work;
       var dLabel=new Date(d+'T00:00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric',weekday:'short'});
       return '<tr><td>'+dLabel+'</td><td style="text-align:center;">'+row.w+'</td><td style="text-align:center;">'+row.ow+'</td>'
+        +'<td style="text-align:center;">'+row.work+'</td>'
         +'<td style="text-align:center;font-weight:700;">'+closedTotal+'</td>'
         +'<td style="text-align:center;">'+row.pending+'</td>'
         +'<td style="text-align:center;">'+row.invoice+'</td></tr>';
@@ -17079,13 +17098,14 @@ async function loadMyReport(){
     if(summaryEl)summaryEl.innerHTML=
       '<div style="background:#eff6ff;border-radius:10px;padding:10px 16px;"><div style="font-size:11px;color:#1d4ed8;font-weight:700;">🛡️ Warranty Closed</div><div style="font-size:20px;font-weight:800;color:#1d4ed8;">'+totW+'</div></div>'
       +'<div style="background:#fff7ed;border-radius:10px;padding:10px 16px;"><div style="font-size:11px;color:#c2410c;font-weight:700;">💳 Non-Warranty Closed</div><div style="font-size:20px;font-weight:800;color:#c2410c;">'+totOW+'</div></div>'
-      +'<div style="background:#f0fdf4;border-radius:10px;padding:10px 16px;"><div style="font-size:11px;color:#15803d;font-weight:700;">✅ Total Closed</div><div style="font-size:20px;font-weight:800;color:#15803d;">'+(totW+totOW)+'</div></div>'
+      +'<div style="background:#f0fdf4;border-radius:10px;padding:10px 16px;"><div style="font-size:11px;color:#15803d;font-weight:700;">✅ Total Closed</div><div style="font-size:20px;font-weight:800;color:#15803d;">'+(totW+totOW+totWork)+'</div></div>'
+      +'<div style="background:#f5f3ff;border-radius:10px;padding:10px 16px;"><div style="font-size:11px;color:#5b21b6;font-weight:700;">🚚 Other Work Done</div><div style="font-size:20px;font-weight:800;color:#5b21b6;">'+totWork+'</div></div>'
       +'<div style="background:#fefce8;border-radius:10px;padding:10px 16px;"><div style="font-size:11px;color:#a16207;font-weight:700;">⏳ Total Pending</div><div style="font-size:20px;font-weight:800;color:#a16207;">'+totPending+'</div></div>'
       +'<div style="background:#f5f3ff;border-radius:10px;padding:10px 16px;"><div style="font-size:11px;color:#6d28d9;font-weight:700;">🧾 Payment/Invoice Done</div><div style="font-size:20px;font-weight:800;color:#6d28d9;">'+totInvoice+'</div></div>';
     if(wrap)wrap.innerHTML='<div class="table-wrap"><table><thead><tr>'
       +'<th style="text-align:left;padding:8px;">Date</th><th style="padding:8px;">Warranty Closed</th><th style="padding:8px;">Non-Warranty Closed</th>'
-      +'<th style="padding:8px;">Total Closed</th><th style="padding:8px;">Pending</th><th style="padding:8px;">Payment/Invoice Done</th>'
-      +'</tr></thead><tbody>'+(rowsHtml||'<tr><td colspan="6" style="text-align:center;padding:20px;color:var(--text-muted);">No data</td></tr>')+'</tbody></table></div>';
+      +'<th style="padding:8px;">Other Work</th><th style="padding:8px;">Total Closed</th><th style="padding:8px;">Pending</th><th style="padding:8px;">Payment/Invoice Done</th>'
+      +'</tr></thead><tbody>'+(rowsHtml||'<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--text-muted);">No data</td></tr>')+'</tbody></table></div>';
   }catch(e){if(wrap)wrap.innerHTML='<div class="alert alert-danger">Error: '+e.message+'</div>';}
 }
 
@@ -17561,6 +17581,8 @@ async function drAutoFillOfficeWork(){
     var date=document.getElementById('dr-date').value||new Date().toLocaleDateString('en-CA');
     var engId=currentUser.eng_id||currentUser.user_id;
     var tasks=await sb('field_tasks','GET',null,'?assigned_to=eq.'+encodeURIComponent(engId)+'&status=eq.Done&done_date=eq.'+date+'&select=id,task_type,customer_name,notes,from_time,to_time,done_at&order=done_at.asc').catch(function(){return[];});
+    var _owEl=document.getElementById('dr-other-work');
+    if(_owEl)_owEl.value=(tasks||[]).length;
     var rows=document.getElementById('dr-office-rows');
     if(!rows||!tasks||!tasks.length)return;
     tasks.forEach(function(t){
@@ -17859,11 +17881,13 @@ async function saveDailyReport(){
   // Work…) finished today — shown as auto rows in the Office Work box.
   // Stored nested in call_summary (jsonb) so no new DB column is needed.
   callSummary.other_work_done=0;callSummary.other_work_types={};
+  var _owIn=parseInt(document.getElementById('dr-other-work')?.value)||0;
   document.querySelectorAll('#dr-office-rows .dr-office-row-auto').forEach(function(row){
     var ty=row.getAttribute('data-ft-type')||'Other';
     callSummary.other_work_done++;
     callSummary.other_work_types[ty]=(callSummary.other_work_types[ty]||0)+1;
   });
+  if(_owIn>callSummary.other_work_done)callSummary.other_work_done=_owIn;
 
   // Collect office work
   var officeWork=[];
