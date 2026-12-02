@@ -8293,11 +8293,29 @@ async function processApproval(decision){
     newStatus='Customer Reject';action='Customer Rejected Estimate';
     // Ask inspection charges for rejection - this is FINAL
     const serviceChargesAtCreation=parseFloat(t?.service_charges)||parseFloat(t?.labor)||0;
-    const inspInput=prompt('⚠️ Customer Rejected!\n\nEnter Inspection / Visit Charges (₹) — this will be FINAL:',serviceChargesAtCreation||300);
-    if(inspInput===null){return;}
-    const inspCharges=parseFloat(inspInput)||0;
-    window._pendingInspCharges=inspCharges;
-    window._rejectFinalAmount=inspCharges;
+    var _rp=window._rejPay;
+    if(_rp&&_rp.tid===approvalTicketId){
+      // Payment already collected in the popup below — continue the reject save with it.
+      window._pendingInspCharges=_rp.pd.service_charges;
+      window._rejectFinalAmount=_rp.pd.service_charges;
+    }else{
+      const inspInput=prompt('⚠️ Customer Rejected!\n\nEnter Inspection / Visit Charges (₹) — this will be FINAL:',serviceChargesAtCreation||300);
+      if(inspInput===null){return;}
+      const inspCharges=parseFloat(inspInput)||0;
+      window._pendingInspCharges=inspCharges;
+      window._rejectFinalAmount=inspCharges;
+      // On-Site Non-Warranty with a charge: the reject is NOT saved until the
+      // payment mode is filled in (closing the popup cancels the whole reject).
+      const _isW=t&&(t.call_type==='Warranty'||t.call_type==='Warranty Repeat'||t.call_type==='AMC');
+      if(inspCharges>0&&t&&t.service_type==='On Site'&&!_isW&&!t.payment_mode){
+        currentSpares=[];
+        showPaymentConfirmation({cname:t.cname,call_type:t.call_type,service_charges:inspCharges,noParts:true},function(pd){
+          window._rejPay={tid:approvalTicketId,pd:pd};
+          processApproval('reject');
+        });
+        return;
+      }
+    }
   }
   
   const estimateNote='Estimate: Rs'+finalAmount.toFixed(0)+' | Parts: Rs'+partsFinal.toFixed(0)+' | Service: Rs'+labourFinal.toFixed(0)+(note?' | Note: '+note:'');
@@ -8396,32 +8414,23 @@ async function processApproval(decision){
       // Save inspection charges as final amount
       const inspCharges=window._rejectFinalAmount||window._pendingInspCharges||0;
       const rejectTl=[...tl,{action:'Inspection Charges Set',by:currentUser.name,at:new Date().toISOString(),note:'Final Inspection Charges: ₹'+inspCharges}];
-      await sb('tickets','PATCH',{
+      const _rjPatch={
         final_charges:inspCharges,
         labor:inspCharges,
         timeline:rejectTl,
         updated_at:new Date().toISOString()
-      },`?id=eq.${approvalTicketId}`);
+      };
+      const _rjp=window._rejPay&&window._rejPay.tid===approvalTicketId?window._rejPay.pd:null;
+      if(_rjp){
+        _rjPatch.payment_mode=_rjp.payment_mode;_rjPatch.payment_splits=_rjp.payment_splits;_rjPatch.service_charges=_rjp.service_charges;
+        if(_rjp.payment_notes)_rjPatch.charges_note=(t.charges_note?t.charges_note+'\n':'')+'Payment notes: '+_rjp.payment_notes;
+      }
+      window._rejPay=null;
+      try{await sb('tickets','PATCH',_rjPatch,`?id=eq.${approvalTicketId}`);}
+      catch(pe){var _m=String(pe&&pe.message||'');if(_rjPatch.payment_splits&&_m.indexOf('payment_splits')!==-1){delete _rjPatch.payment_splits;await sb('tickets','PATCH',_rjPatch,`?id=eq.${approvalTicketId}`);}else throw pe;}
       closeModal('modal-approval');
       if(currentPage==='tickets')renderTickets();else renderDashboard();
       alert('❌ Rejected! Inspection Charges: ₹'+inspCharges+' saved as final.');
-      // On-Site call where the customer rejected but still owes the visit /
-      // inspection charge: record HOW it was paid (same Payment Confirmation
-      // popup as a normal close) so it appears in Payment Collection and the
-      // Daily Report. Without payment_mode the money was invisible everywhere.
-      const _isWarr=t&&(t.call_type==='Warranty'||t.call_type==='Warranty Repeat'||t.call_type==='AMC');
-      if(inspCharges>0&&t&&t.service_type==='On Site'&&!_isWarr&&!t.payment_mode){
-        currentSpares=[];
-        showPaymentConfirmation({cname:t.cname,call_type:t.call_type,service_charges:inspCharges,noParts:true},async function(pd){
-          try{
-            const pPatch={payment_mode:pd.payment_mode,payment_splits:pd.payment_splits,service_charges:pd.service_charges,final_charges:pd.service_charges,updated_at:new Date().toISOString()};
-            if(pd.payment_notes)pPatch.charges_note=(t.charges_note?t.charges_note+'\n':'')+'Payment notes: '+pd.payment_notes;
-            try{await sb('tickets','PATCH',pPatch,`?id=eq.${t.id}`);}
-            catch(pe){var _m=String(pe&&pe.message||'');if(_m.indexOf('payment_splits')!==-1){delete pPatch.payment_splits;await sb('tickets','PATCH',pPatch,`?id=eq.${t.id}`);}else throw pe;}
-            if(currentPage==='tickets')renderTickets();else renderDashboard();
-          }catch(pe2){alert('Payment save error: '+pe2.message);}
-        });
-      }
     }
   }catch(e){alert('Error: '+e.message);}
 }
