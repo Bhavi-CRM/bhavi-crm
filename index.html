@@ -972,9 +972,14 @@ tr:hover td{background:#f8fafc;}
             </div>
           </div>
         </div>
+        <!-- Other Work done today (auto from Other Work page) — part of the total -->
+        <div id="dr-otherwork-section" style="background:#f5f3ff;border-radius:8px;padding:8px 14px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-size:12px;font-weight:600;color:#5b21b6;">🚚 Other Work Done (Auto, counted in total)</span>
+            <input id="dr-other-work" type="number" min="0" value="0" readonly style="width:60px;border:1px solid #c4b5fd;border-radius:6px;padding:4px 8px;font-size:15px;font-weight:800;color:#5b21b6;text-align:center;outline:none;background:#fff;">
+        </div>
         <!-- Grand Total -->
         <div style="background:#1d4ed8;border-radius:8px;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;">
-          <span style="font-size:13px;font-weight:700;color:#fff;">Total Closed Calls Today</span>
+          <span style="font-size:13px;font-weight:700;color:#fff;">Total Closed Calls + Work Today</span>
           <span id="dr-all-total" style="font-size:20px;font-weight:800;color:#fff;">0</span>
         </div>
         <div id="dr-pending-bar" style="display:none;margin-top:8px;">
@@ -999,11 +1004,6 @@ tr:hover td{background:#f8fafc;}
             <span style="font-size:12px;font-weight:600;color:#991b1b;">❌ Customer Reject (Today)</span>
             <input id="dr-cust-reject" type="number" min="0" value="0" style="width:60px;border:1px solid #fca5a5;border-radius:6px;padding:4px 8px;font-size:15px;font-weight:800;color:#991b1b;text-align:center;outline:none;background:#fff;">
           </div>
-        </div>
-        <!-- Other Work done today (auto from Other Work page) — all engineers -->
-        <div id="dr-otherwork-section" style="background:#f5f3ff;border-radius:8px;padding:8px 14px;margin-top:8px;display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:12px;font-weight:600;color:#5b21b6;">🚚 Other Work Done (Today, Auto)</span>
-            <input id="dr-other-work" type="number" min="0" value="0" readonly style="width:60px;border:1px solid #c4b5fd;border-radius:6px;padding:4px 8px;font-size:15px;font-weight:800;color:#5b21b6;text-align:center;outline:none;background:#fff;">
         </div>
         <!-- Site Visits — ENG002 only (Automation) -->
         <div id="dr-sitevisit-section" style="display:none;background:#fff7ed;border-radius:8px;padding:8px 14px;margin-top:8px;justify-content:space-between;align-items:center;">
@@ -3118,7 +3118,7 @@ function setupNav(){
       sv('nav-parts-catalog',true);sv('nav-fault-finder',true);sv('nav-peon-activity',true);
       sv('btn-daily-report',true);sv('btn-weekly-report',true);sv('nav-tat-report',false);
     }
-    // Cash Book: Admin, ENG001/ENG002 managers and the two Work Controllers (WC001/WC002) only
+    // Cash Book: Admin, ENG001/ENG002 managers, the Work Controllers (WC001/WC002) and the Accountant (ACCT001)
     sv('nav-cash-book',_cbCanView());
     // Position KM Tracking + Payment QR per role:
     // Admin → below Engineer Daily Report (Dashboard, All Tickets, Eng Daily Report first)
@@ -3178,7 +3178,7 @@ function _isFujifilmTicket(t){return !!(t&&/fuji/i.test(String(t.brand_name||'')
 
 // ===== CASH BOOK (WC cash register: customer collections, porter payouts, manager withdrawals) =====
 // Balance (cash in bag / carry forward) = Σ(in + opening) − Σ(out + withdraw), deleted entries ignored.
-var _CB_WC_IDS=['WC001','WC002'];
+var _CB_WC_IDS=['WC001','WC002','ACCT001']; // ACCT001 (Chaula Trivedi, Accountant) has the same Cash Book rights as a WC
 function _cbIds(){return [currentUser&&currentUser.user_id,currentUser&&currentUser.eng_id].filter(Boolean);}
 function _cbIsMgr(){return _cbIds().some(function(i){return i==='ENG001'||i==='ENG002';});}
 function _cbIsAdmin(){return !!currentUser&&currentUser.role==='admin'&&currentUser.role_type!=='work_controller';}
@@ -17583,6 +17583,7 @@ async function drAutoFillOfficeWork(){
     var tasks=await sb('field_tasks','GET',null,'?assigned_to=eq.'+encodeURIComponent(engId)+'&status=eq.Done&done_date=eq.'+date+'&select=id,task_type,customer_name,notes,from_time,to_time,done_at&order=done_at.asc').catch(function(){return[];});
     var _owEl=document.getElementById('dr-other-work');
     if(_owEl)_owEl.value=(tasks||[]).length;
+    if(typeof updateCallTotals==='function')updateCallTotals();
     var rows=document.getElementById('dr-office-rows');
     if(!rows||!tasks||!tasks.length)return;
     tasks.forEach(function(t){
@@ -17645,7 +17646,8 @@ function updateCallTotals(){
   var nwRP=parseInt(document.getElementById('dr-nw-resolved-phone')?.value)||0;
   var wTotal=wI+wB+wR+wRP;
   var nwTotal=nwB+nwR+nwO+nwD+nwRP;
-  var allTotal=wTotal+nwTotal;
+  var _owT=parseInt(document.getElementById('dr-other-work')?.value)||0;
+  var allTotal=wTotal+nwTotal+_owT;
   var wt=document.getElementById('dr-w-total');if(wt)wt.textContent=wTotal;
   var nwt=document.getElementById('dr-nw-total');if(nwt)nwt.textContent=nwTotal;
   var at=document.getElementById('dr-all-total');if(at)at.textContent=allTotal;
@@ -17888,6 +17890,8 @@ async function saveDailyReport(){
     callSummary.other_work_types[ty]=(callSummary.other_work_types[ty]||0)+1;
   });
   if(_owIn>callSummary.other_work_done)callSummary.other_work_done=_owIn;
+  // Other Work counts as work done: included in the day's total
+  callSummary.grand_total+=callSummary.other_work_done;
 
   // Collect office work
   var officeWork=[];
