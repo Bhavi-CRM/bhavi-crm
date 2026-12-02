@@ -4387,10 +4387,18 @@ async function renderDashboard(){
     // Premium dashboard charts
     let chartHtml='';
     if(currentUser.role==='admin'||currentUser.role_type==='work_controller'||currentUser.role_type==='admin'){
-      const byEng={};dashTix.forEach(t=>{const k=t.assigned_name||'Unassigned';if(!byEng[k])byEng[k]=0;byEng[k]++;});
+      // Engineer-wise = calls the engineer actually CLOSED in the period, counted by his
+      // completion date — exactly the same rule as Engineer Daily Report's "Total Closed",
+      // so both pages always show the same number.
+      const byEng={};
+      {const _f=_dpr?_dpr[0].toLocaleDateString('en-CA'):'0000-00-00';const _t=_dpr?_dpr[1].toLocaleDateString('en-CA'):'9999-99-99';
+       allTickets.forEach(t=>{if(!t.assigned_to)return;if(MYRPT_DONE_STATUSES.indexOf(t.status)===-1)return;const d=_engClosedDate(t);if(!d||d<_f||d>_t)return;const k=t.assigned_name||t.assigned_to;byEng[k]=(byEng[k]||0)+1;});}
+      Object.keys(byEng).forEach(k=>{});
       const maxE=Math.max(...Object.values(byEng),1);
-      const byMonth={};dashTix.forEach(t=>{if(!t.created_at)return;const d=new Date(t.created_at);const k=d.toLocaleString('en-IN',{month:'short',year:'2-digit'});if(!byMonth[k])byMonth[k]=0;byMonth[k]++;});
-      const monthEntries=Object.entries(byMonth).slice(-6);const maxM=Math.max(...monthEntries.map(([,v])=>v),1);
+      // Tickets come newest-first, so key by YYYY-MM and sort chronologically; show the
+      // LATEST 6 months (oldest -> newest), including the current month.
+      const byMonth={};dashTix.forEach(t=>{if(!t.created_at)return;const d=new Date(t.created_at);const k=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');byMonth[k]=(byMonth[k]||0)+1;});
+      const monthEntries=Object.keys(byMonth).sort().slice(-6).map(k=>{const p=k.split('-');return[new Date(+p[0],+p[1]-1,1).toLocaleString('en-IN',{month:'short',year:'2-digit'}),byMonth[k]];});const maxM=Math.max(...monthEntries.map(([,v])=>v),1);
       const inProgress=dashTix.filter(t=>t.status==='In Progress').length;
       const pendParts=dashTix.filter(t=>t.status==='Pending Parts').length;
       // "Pending Repair" was too narrow (literally status==='Pending Repair
@@ -4456,7 +4464,7 @@ async function renderDashboard(){
       </div>
       <!-- Charts Row 1: Engineer vertical bars + Call type pie -->
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;">
-        <div class="card"><div style="font-weight:700;font-size:14px;margin-bottom:10px;">👷 Engineer-wise Calls</div>
+        <div class="card"><div style="font-weight:700;font-size:14px;margin-bottom:10px;">👷 Engineer-wise Calls Closed</div>
           ${_vbar(Object.entries(byEng).map(function(e){return[e[0].split(' ')[0],e[1]];}),maxE,_engClrs,110)}
         </div>
         <div class="card"><div style="font-weight:700;font-size:14px;margin-bottom:10px;">🏷️ Call Type Breakdown</div>
@@ -12504,7 +12512,7 @@ async function renderReportRevenue(c){
     const totalRev=Object.values(byMonth).reduce((a,m)=>a+m.total,0);
     const maxRev=Math.max(...Object.values(byMonth).map(m=>m.total),1);
     const maxEngRev=Math.max(...Object.values(byEng).map(e=>e.total),1);
-    const monthEntries=Object.entries(byMonth).slice(-6);
+    const monthEntries=Object.entries(byMonth).sort((x,y)=>new Date('1 '+x[0])-new Date('1 '+y[0])).slice(-6);
     
     c.innerHTML=`
       <div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:14px;">
@@ -12550,7 +12558,7 @@ async function renderReportRevenue(c){
           <h3 style="font-weight:700;font-size:14px;margin-bottom:12px;">📊 Monthly Revenue Table</h3>
           <div class="table-wrap"><table>
             <thead><tr><th>Month</th><th>Calls</th><th>Parts ₹</th><th>Service/Labour ₹</th><th>Total ₹</th></tr></thead>
-            <tbody>${Object.entries(byMonth).slice(-6).map(([m,d])=>`<tr>
+            <tbody>${Object.entries(byMonth).sort((x,y)=>new Date('1 '+x[0])-new Date('1 '+y[0])).slice(-6).map(([m,d])=>`<tr>
               <td>${m}</td><td>${d.count}</td>
               <td>₹${(d.parts||0).toFixed(0)}</td><td>₹${(d.labor||0).toFixed(0)}</td>
               <td><b>₹${d.total.toFixed(0)}</b></td>
@@ -19401,7 +19409,11 @@ async function loadProfit(){
   var nextM=getNextMonth(month);
   try{
     var [tickets,reports]=await Promise.all([
-      sb('tickets','GET',null,'?status=eq.Closed&close_date=gte.'+month+'-01&close_date=lt.'+nextM+'-01&select=id,labor,total_amount,assigned_to,assigned_name,close_date&limit=1000').catch(function(){return sb('tickets','GET',null,'?status=eq.Closed&updated_at=gte.'+month+'-01&updated_at=lt.'+nextM+'-01&select=id,labor,total_amount,assigned_to,assigned_name,updated_at&limit=1000');}),
+      // Same rule as Engineer Daily Report: a call belongs to the engineer's COMPLETION date
+      // (Closed / Repaired / Delivered / Resolved By Phone / Customer Reject…), not close_date.
+      sbAll('tickets','?assigned_to=not.is.null&status=in.('+MYRPT_DONE_STATUSES.map(encodeURIComponent).join(',')+')&select=id,status,labor,total_amount,assigned_to,assigned_name,timeline').then(function(all){
+        return (all||[]).filter(function(t){var d=_engClosedDate(t);return d&&d>=month+'-01'&&d<nextM+'-01';});
+      }),
       sb('daily_reports','GET',null,'?report_date=gte.'+month+'-01&report_date=lt.'+nextM+'-01&select=eng_name,total_amount,petrol_km&limit=500')
     ]);
     var revenue=(tickets||[]).reduce(function(s,t){return s+(parseFloat(t.total_amount)||0);},0);
