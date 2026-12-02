@@ -8350,7 +8350,9 @@ async function processApproval(decision){
     //  - Carry In: only company inventory matters (no personal-bag concept,
     //    the device is at the office) → Pending Repair Carry In or Pending Parts.
     if(decision==='approve'){
-      const spares=(t.spares||[]).filter(s=>s.requested&&s.code);
+      // Check EVERY part on the call (not only the ones in this estimate): an earlier part
+      // may still be missing, and the call must not go to 'ready' with it outstanding.
+      const spares=(t.spares||[]).filter(s=>s.code&&!s.stock_deducted);
       let anyPendingEngStock=false,anyPendingNoParts=false;
       for(const s of spares){
         try{
@@ -8963,11 +8965,19 @@ async function getBagQtyByCode(engineerName,code){
 }
 async function getPartClaims(code){
   if(!code)return[];
-  const openTickets=await sb('tickets','GET',null,`?status=not.in.${_PART_RESERVE_EXCLUDE}&select=id,ticket_id,spares,created_at&order=created_at.asc`).catch(()=>[]);
+  const openTickets=await sb('tickets','GET',null,`?status=not.in.${_PART_RESERVE_EXCLUDE}&select=id,ticket_id,spares,created_at,service_type,assigned_name&order=created_at.asc`).catch(()=>[]);
   const claims=[];
+  const _bagCache={};
   for(const t of openTickets){
     for(const s of (t.spares||[])){
       if(s.code&&(s.code||'').toUpperCase()===(code||'').toUpperCase()&&!s.stock_deducted){
+        // An On Site call whose part is already sitting in ITS engineer's bag will
+        // be served from that bag — it must not also reserve (and so hide) company
+        // stock that another waiting call needs.
+        if(t.service_type==='On Site'&&t.assigned_name){
+          if(_bagCache[t.assigned_name]===undefined)_bagCache[t.assigned_name]=await getBagQtyByCode(t.assigned_name,code);
+          if(_bagCache[t.assigned_name]>=(s.qty||1)){_bagCache[t.assigned_name]-=(s.qty||1);continue;}
+        }
         claims.push({ticketId:t.id,ticketLabel:t.ticket_id||t.id,qty:s.qty||1});
       }
     }
@@ -11114,7 +11124,7 @@ async function checkPendingPartsAuto(){
     // matching how getEffectivePartQty below re-reads live reservations
     // after each promotion in this same loop (so a ticket promoted moments
     // ago immediately counts as a claim against the next one checked).
-    const pendingParts=await sb('tickets','GET',null,'?status=eq.Pending Parts&order=created_at.asc');
+    const pendingParts=await sb('tickets','GET',null,'?status=in.(Pending Parts,Pending Engineer Stock)&order=created_at.asc');
     for(const t of pendingParts){
       // BUG (fixed): this used to only check spares with requested===true —
       // but the moment a customer approves an estimate, EVERY spare on it
@@ -11179,9 +11189,19 @@ async function checkPendingPartsAuto(){
           }
         }catch(e){anyPendingNoParts=true;}
       }
-      if(anyPendingNoParts)continue; // still missing at least one part — stay in Pending Parts
+      if(anyPendingNoParts){
+        // Still missing a part. A call that was sitting in Pending Engineer Stock
+        // (company had it) but whose company stock has since been used/reserved
+        // elsewhere goes BACK to Pending Parts instead of staying wrongly ready.
+        if(t.status==='Pending Engineer Stock'){
+          const tlR=[...(t.timeline||[]),{action:'Auto → Pending Parts',by:'System',at:new Date().toISOString(),note:'Part(s) no longer available in company stock / engineer bag — waiting for order.'}];
+          await sb('tickets','PATCH',{status:'Pending Parts',timeline:tlR,updated_at:new Date().toISOString()},`?id=eq.${t.id}`);
+        }
+        continue;
+      }
       const newStatus=anyPendingEngStock?'Pending Engineer Stock':(t.service_type==='Carry In'?'Pending Repair Carry In':'Pending Repair On Site');
       const tl=[...(t.timeline||[]),{action:'Parts Available — Auto Status Update',by:'System',at:new Date().toISOString(),note:(anyPendingEngStock?'All parts now in company stock — waiting to be issued to engineer.':'All required parts now available — ready to repair.')+(sourceNotes.length?' | '+sourceNotes.join('; '):'')}];
+      if(newStatus===t.status)continue; // already in the right place
       await sb('tickets','PATCH',{status:newStatus,timeline:tl,updated_at:new Date().toISOString()},`?id=eq.${t.id}`);
     }
   }catch(e){}
@@ -13943,7 +13963,7 @@ async function saveDirectWarrantyIssue(){
       // Only promote the call's status once EVERY part it's waiting on is
       // actually available — a 3-part call with only this one arrived must
       // stay in Pending Parts, just showing the rest still outstanding.
-      if(matchTkt.status==='Pending Parts')await checkPendingPartsAuto();
+      if(matchTkt.status==='Pending Parts'||matchTkt.status==='Pending Engineer Stock')await checkPendingPartsAuto();
     }
     closeModal('modal-direct-warranty-issue');
     renderEngParts('warranty-pending');
@@ -14138,6 +14158,7 @@ async function engStockAdjust(owner,partId,delta){
   const q=`?owner=eq.${encodeURIComponent(owner)}&part_id=eq.${partId}`;
   if(existing) await sb('eng_stock','PATCH',{qty:newQty,updated_at:new Date().toISOString()},q);
   else await sb('eng_stock','POST',{owner,part_id:partId,qty:newQty});
+  if(delta>0)_schedulePendingPartsCheck();
   // Keep the in-memory cache in sync too, if some page has it loaded, so
   // that page doesn't show stale numbers until its own next reload.
   if(Array.isArray(allEngStock)){
@@ -14146,10 +14167,24 @@ async function engStockAdjust(owner,partId,delta){
   }
 }
 async function invQtyAdjust(partId,delta){
-  const item=allInventory.find(x=>x.id===partId);
-  const newQty=Math.max(0,(item?.qty_in_stock||0)+delta);
+  // Read the CURRENT qty from the DB, not the in-memory allInventory cache —
+  // the cache is only loaded on some pages and goes stale, which made an
+  // adjustment compute from a wrong (often 0) base and overwrite real stock.
+  const item=(allInventory||[]).find(x=>x.id===partId);
+  let base=item?.qty_in_stock||0;
+  try{const r=await sb('inventory','GET',null,`?id=eq.${partId}&select=qty_in_stock`);if(r&&r[0]&&r[0].qty_in_stock!=null)base=r[0].qty_in_stock;}catch(e){}
+  const newQty=Math.max(0,base+delta);
   await sb('inventory','PATCH',{qty_in_stock:newQty,updated_at:new Date().toISOString()},`?id=eq.${partId}`);
   if(item) item.qty_in_stock=newQty;
+  if(delta>0)_schedulePendingPartsCheck();
+}
+// Any time stock goes UP (office stock-in, engineer return, bag top-up,
+// transfer between engineers) a waiting call may now be fulfillable — re-run
+// the promotion check (debounced so a multi-part action runs it once).
+var _pendPartsTimer=null;
+function _schedulePendingPartsCheck(){
+  clearTimeout(_pendPartsTimer);
+  _pendPartsTimer=setTimeout(function(){try{checkPendingPartsAuto();}catch(e){}},1500);
 }
 
 // ── Manual Adjust (Admin only) — owner==='MAIN' corrects the office
