@@ -8405,6 +8405,23 @@ async function processApproval(decision){
       closeModal('modal-approval');
       if(currentPage==='tickets')renderTickets();else renderDashboard();
       alert('❌ Rejected! Inspection Charges: ₹'+inspCharges+' saved as final.');
+      // On-Site call where the customer rejected but still owes the visit /
+      // inspection charge: record HOW it was paid (same Payment Confirmation
+      // popup as a normal close) so it appears in Payment Collection and the
+      // Daily Report. Without payment_mode the money was invisible everywhere.
+      const _isWarr=t&&(t.call_type==='Warranty'||t.call_type==='Warranty Repeat'||t.call_type==='AMC');
+      if(inspCharges>0&&t&&t.service_type==='On Site'&&!_isWarr&&!t.payment_mode){
+        currentSpares=[];
+        showPaymentConfirmation({cname:t.cname,call_type:t.call_type,service_charges:inspCharges,noParts:true},async function(pd){
+          try{
+            const pPatch={payment_mode:pd.payment_mode,payment_splits:pd.payment_splits,service_charges:pd.service_charges,final_charges:pd.service_charges,updated_at:new Date().toISOString()};
+            if(pd.payment_notes)pPatch.charges_note=(t.charges_note?t.charges_note+'\n':'')+'Payment notes: '+pd.payment_notes;
+            try{await sb('tickets','PATCH',pPatch,`?id=eq.${t.id}`);}
+            catch(pe){var _m=String(pe&&pe.message||'');if(_m.indexOf('payment_splits')!==-1){delete pPatch.payment_splits;await sb('tickets','PATCH',pPatch,`?id=eq.${t.id}`);}else throw pe;}
+            if(currentPage==='tickets')renderTickets();else renderDashboard();
+          }catch(pe2){alert('Payment save error: '+pe2.message);}
+        });
+      }
     }
   }catch(e){alert('Error: '+e.message);}
 }
@@ -17774,7 +17791,9 @@ async function drAutoFillCalls(){
     try{
       var payTickets=(tickets||[]).filter(function(t){
         if(isTicketCancelled(t))return false;
-        if(_engCompletionDate(t)!==date)return false;
+        if(_engClosedDate(t)!==date)return false;
+        // Customer Reject only counts when the visit/inspection charge was actually collected
+        if(t.status==='Customer Reject'&&!t.payment_mode)return false;
         // Warranty / Warranty Repeat / AMC calls are free for the customer — no
         // payment row (amount is always 0). Only a call that was converted to
         // Non-Warranty gets one. Exception: a warranty call that really took a
