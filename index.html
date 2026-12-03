@@ -12952,6 +12952,53 @@ async function renderPaymentCollection(view){
     window._pcView=view;
   }catch(e){pc.innerHTML='<div class="alert alert-warning">Error: '+e.message+'</div>';}
 }
+// Exact CASH part of what the engineer collected (never recalculated): the Cash
+// split(s) he entered, or the whole amount when the single mode is Cash.
+// Online / Cheque / Card parts are NOT cash and are never added to the Cash Book.
+function _pcCashAmount(t){
+  let spl=t.payment_splits;if(typeof spl==='string'){try{spl=JSON.parse(spl);}catch(e){spl=null;}}
+  if(Array.isArray(spl)&&spl.length){
+    return spl.reduce(function(a,x){return a+(/^\s*cash\s*$/i.test(String(x&&x.mode||''))?(parseFloat(x.amount)||0):0);},0);
+  }
+  return /^\s*cash\s*$/i.test(String(t.payment_mode||''))?_pcAmount(t):0;
+}
+function _pcAskCashBook(t,cash){
+  const old=document.getElementById('pc-cb-modal');if(old)old.remove();
+  const d=document.createElement('div');d.id='pc-cb-modal';
+  d.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:10000;display:flex;align-items:center;justify-content:center;';
+  d.innerHTML='<div style="background:var(--card);border-radius:14px;box-shadow:0 8px 32px rgba(0,0,0,.25);padding:20px;max-width:400px;width:92vw;">'
+    +'<div style="font-size:16px;font-weight:800;margin-bottom:6px;">✅ Marked as Received</div>'
+    +'<div style="font-size:14px;margin-bottom:12px;">Add this cash to the <b>Cash Book</b>?</div>'
+    +'<div style="background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.7;">'
+    +'<div><b>Amount:</b> <span style="font-size:16px;font-weight:800;color:#166534;">'+_cbFmt(cash)+'</span> <span style="color:var(--text-muted);">(Cash In)</span></div>'
+    +'<div><b>Customer:</b> '+escHtml(t.cname||'-')+'</div>'
+    +'<div><b>Ticket:</b> '+escHtml(t.id)+'</div>'
+    +'<div><b>Engineer:</b> '+escHtml(t.payment_collected_by||t.assigned_name||'-')+'</div></div>'
+    +'<div id="pc-cb-err" style="color:#dc2626;font-size:12px;margin-top:8px;"></div>'
+    +'<div style="display:flex;gap:8px;margin-top:14px;"><button class="btn btn-outline" style="flex:1;" onclick="document.getElementById(\'pc-cb-modal\').remove()">No, skip</button>'
+    +'<button class="btn btn-primary" id="pc-cb-yes" style="flex:1;" onclick="_pcAddToCashBook(\''+String(t.id).replace(/'/g,"\\'")+'\')">Yes, add to Cash Book</button></div></div>';
+  window._pcCbPending={t:t,cash:cash};
+  document.body.appendChild(d);
+}
+async function _pcAddToCashBook(ticketId){
+  const pend=window._pcCbPending;if(!pend||pend.t.id!==ticketId)return;
+  const t=pend.t,cash=pend.cash,btn=document.getElementById('pc-cb-yes'),err=document.getElementById('pc-cb-err');
+  if(btn)btn.disabled=true;
+  try{
+    const tag='Ticket '+t.id;
+    // guard: never add the same ticket's cash twice
+    const dup=await sb('cash_book','GET',null,'?entry_type=eq.in&is_deleted=eq.false&note=ilike.'+encodeURIComponent('*'+tag+' *')+'&select=id,amount');
+    if(dup&&dup.length&&!confirm('This ticket already has a Cash Book entry ('+_cbFmt(dup[0].amount)+').\n\nAdd another one anyway?')){if(btn)btn.disabled=false;return;}
+    const eng=t.payment_collected_by||t.assigned_name||'';
+    await sb('cash_book','POST',{entry_type:'in',party:t.cname||'Customer',category:null,amount:cash,note:tag+' • Engineer: '+(eng||'-')+' • via Payment Collection',entry_date:_cbToday(),created_by:currentUser.user_id,created_by_name:currentUser.name});
+    window._pcCbPending=null;
+    const m=document.getElementById('pc-cb-modal');if(m)m.remove();
+    showToastWI('✅ '+_cbFmt(cash)+' added to Cash Book');
+  }catch(e){
+    if(err)err.textContent='Could not add to Cash Book: '+(e.message||e);
+    if(btn)btn.disabled=false;
+  }
+}
 async function pcToggleReceived(ticketId,received){
   if(!_pcCanManage())return;
   const t=(window._pcTickets||[]).find(function(x){return x.id===ticketId;});
@@ -12970,6 +13017,11 @@ async function pcToggleReceived(ticketId,received){
     if(t&&t._isFt){await sb('field_tasks','PATCH',patch,'?id=eq.'+t._ftRealId);}
     else{await sb('tickets','PATCH',patch,'?id=eq.'+ticketId);}
     renderPaymentCollection(window._pcView||'pending');
+    // Cash payments: offer to put the same cash straight into the Cash Book
+    if(received&&t&&typeof _cbCanView==='function'&&_cbCanView()){
+      const cash=_pcCashAmount(t);
+      if(cash>0)_pcAskCashBook(t,cash);
+    }
   }catch(e){
     if(String(e.message||'').indexOf('payment_received')!==-1){
       alert('⚠️ Setup needed: the payment_received columns don\'t exist on the '+(t&&t._isFt?'field_tasks':'tickets')+' table yet. Run the Payment Collection setup SQL, then reload.');
