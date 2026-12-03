@@ -3704,7 +3704,7 @@ async function navigate(page){
   // Actions that just refresh the tickets list in place (assign/update/etc.,
   // which call renderTickets() directly without going through navigate()) must
   // NOT hit this, so the filter bar survives those — only an actual tab change does.
-  if(page==='tickets'&&currentPage!=='tickets'){window._tkF={search:'',status:'',type:'',wc:'',svc:'',brand:'',eng:'',problem:'',inv:''};window._ticketPage=1;}
+  if(page==='tickets'&&currentPage!=='tickets'){window._tkF={search:'',status:'',type:'',wc:'',svc:'',brand:'',eng:'',problem:'',inv:'',pay:''};window._ticketPage=1;}
   currentPage=page;
   setupNav();
   document.querySelectorAll('.nav-item').forEach(n=>n.classList.remove('active'));
@@ -4382,6 +4382,10 @@ async function renderDashboard(){
     const closed=dashTix.filter(isTicketClosed).length;
     const unalloc=dashTix.filter(t=>isTicketActive(t)&&(!t.assigned_to||t.assigned_to==='')).length;
     const pendingApproval=dashTix.filter(t=>t.status==='Pending Customer Approval').length;
+    const payPendingList=allTickets.filter(t=>{const pi=_nwPayInfo(t);return pi&&pi.st!=='received'&&_PAY_FINAL_STATUSES.indexOf(t.status)!==-1;});
+    const payPendingCnt=payPendingList.length;
+    const payPendingAmt=payPendingList.reduce((a,t)=>a+_nwPayInfo(t).amt,0);
+    const payNotCollectedCnt=payPendingList.filter(t=>!t.payment_mode).length;
     const invoicePending=dashTix.filter(t=>(t.call_type==='Non-Warranty'||t.call_type==='Non-Warranty Repeat')&&t.status==='Closed'&&!t.invoice_done).length;
 
     // Premium dashboard charts
@@ -4504,6 +4508,7 @@ async function renderDashboard(){
             <div style="background:#fff7ed;border-radius:8px;padding:10px;text-align:center;"><div style="font-size:22px;font-weight:700;color:#d97706;">${cancelCount}</div><div style="font-size:10px;color:var(--text-muted);">Cancelled</div></div>
             <div style="background:#fef9c3;border-radius:8px;padding:10px;text-align:center;"><div style="font-size:22px;font-weight:700;color:#ca8a04;">${custRejectCount}</div><div style="font-size:10px;color:var(--text-muted);">Cust. Reject</div></div>
             <div style="background:#eff6ff;border-radius:8px;padding:10px;text-align:center;"><div style="font-size:22px;font-weight:700;color:#1d4ed8;">${resRate}%</div><div style="font-size:10px;color:var(--text-muted);">Resolution</div></div>
+            ${payPendingCnt>0?`<div style="background:#fee2e2;border:1.5px solid #ef4444;border-radius:8px;padding:10px;text-align:center;grid-column:span 2;cursor:pointer;" onclick="window._pendingPayFilter=true;navigate('tickets');"><div style="font-size:28px;font-weight:700;color:#991b1b;">${payPendingCnt}</div><div style="font-size:11px;color:#991b1b;font-weight:600;">💰 Payment Pending (Closed / Delivered / Cust. Reject)</div><div style="font-size:11px;color:#991b1b;margin-top:2px;">₹${Math.round(payPendingAmt).toLocaleString('en-IN')} to be received${payNotCollectedCnt?` · ${payNotCollectedCnt} not even collected`:''} · tap to view</div></div>`:''}
             ${invoicePending>0?`<div style="background:#fef3c7;border:1.5px solid #f59e0b;border-radius:8px;padding:10px;text-align:center;grid-column:span 2;cursor:pointer;" onclick="window._pendingInvFilter=true;navigate('tickets');"><div style="font-size:28px;font-weight:700;color:#92400e;">${invoicePending}</div><div style="font-size:11px;color:#92400e;font-weight:600;">🧾 Invoice Pending (Non-Warranty)</div><div style="font-size:10px;color:#a16207;">Click to view</div></div>`:`<div style="background:#dcfce7;border:1.5px solid #16a34a;border-radius:8px;padding:10px;text-align:center;grid-column:span 2;"><div style="font-size:22px;">✅</div><div style="font-size:11px;color:#15803d;font-weight:600;">All Invoices Done</div></div>`}
           </div>
           <div style="height:8px;background:#f1f5f9;border-radius:4px;overflow:hidden;">
@@ -5666,6 +5671,9 @@ function renderTicketTable(filtered){
         <select id="ticket-invoice-filter" onchange="filterTickets()">
           <option value="">All Invoice</option><option value="pending"${F.inv==='pending'?' selected':''}>🧾 Invoice Pending</option><option value="done"${F.inv==='done'?' selected':''}>✅ Invoice Done</option>
         </select>
+        <select id="ticket-pay-filter" onchange="filterTickets()">
+          <option value="">All Payment</option><option value="pending"${F.pay==='pending'?' selected':''}>❗ Payment Pending (not received)</option><option value="received"${F.pay==='received'?' selected':''}>✅ Payment Received</option>
+        </select>
         <button class="btn btn-outline btn-sm" onclick="exportFilteredTickets()">📥 Excel Export</button>
         <button class="btn btn-outline btn-sm" onclick="resetTicketFilters()">✕ Reset Filters</button>
       </div>
@@ -5715,7 +5723,7 @@ function ticketRow(t){
     <td style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${t.problem||''}">${t.problem||'-'}</td>
     <td><span class="badge badge-warranty">${t.call_type||'-'}</span> <span style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:4px;${isCarryIn?'background:#fed7aa;color:#9a3412;':'background:#bfdbfe;color:#1e40af;'}">${isCarryIn?'🏠 CARRY IN':'📍 ON SITE'}</span></td>
     <td>${t.assigned_name||'<span style="color:var(--danger);font-size:12px;">⚠️ Unassigned</span>'}</td>
-    <td>${statusBadge(t.status)}${t.pending_cancel?` <span style="background:#fecaca;color:#7f1d1d;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;">🚫 Cancel Pending</span>`:''}${t.pending_edit?` <span style="background:#fbbf24;color:#78350f;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;">✏️ Edit</span>`:''}${(t.call_type==='Non-Warranty'||t.call_type==='Non-Warranty Repeat')&&INVOICE_ELIGIBLE_STATUSES.includes(t.status)?(t.invoice_done?` <span style="background:#dcfce7;color:#15803d;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;">✅ Inv</span>`:` <span style="background:#fef3c7;color:#92400e;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;">🧾 Pending</span>`):''}</td>
+    <td>${statusBadge(t.status)}${_payBadge(t)}${t.pending_cancel?` <span style="background:#fecaca;color:#7f1d1d;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;">🚫 Cancel Pending</span>`:''}${t.pending_edit?` <span style="background:#fbbf24;color:#78350f;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;">✏️ Edit</span>`:''}${(t.call_type==='Non-Warranty'||t.call_type==='Non-Warranty Repeat')&&INVOICE_ELIGIBLE_STATUSES.includes(t.status)?(t.invoice_done?` <span style="background:#dcfce7;color:#15803d;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;">✅ Inv</span>`:` <span style="background:#fef3c7;color:#92400e;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;">🧾 Pending</span>`):''}</td>
     <td>${t.created_at?new Date(t.created_at).toLocaleDateString('en-IN'):'-'}</td>
     <td style="white-space:nowrap;">
       <button class="btn-icon" onclick="viewTicket('${t.id}')">👁️</button>
@@ -5730,12 +5738,13 @@ function ticketRow(t){
 // just On-Site's "Closed", or every Carry-In invoice silently never shows up.
 var INVOICE_ELIGIBLE_STATUSES=['Closed','Delivered','Customer Reject'];
 function resetTicketFilters(){
-  window._tkF={search:'',status:'',type:'',wc:'',svc:'',brand:'',eng:'',problem:'',inv:''};
+  window._tkF={search:'',status:'',type:'',wc:'',svc:'',brand:'',eng:'',problem:'',inv:'',pay:''};
   window._ticketPage=1;
   renderTicketTable();
 }
 function filterTickets(keepPage){
   if(!keepPage)window._ticketPage=1;
+  if(window._pendingPayFilter){window._pendingPayFilter=false;var pf0=document.getElementById('ticket-pay-filter');var stf0=document.getElementById('ticket-status-filter');if(pf0)pf0.value='pending';if(stf0)stf0.value='';}
   if(window._pendingInvFilter){window._pendingInvFilter=false;var inf=document.getElementById('ticket-invoice-filter');var stf=document.getElementById('ticket-status-filter');if(inf)inf.value='pending';if(stf)stf.value='';}
   const qRaw=document.getElementById('ticket-search')?.value||'';
   const q=qRaw.toLowerCase();
@@ -5747,8 +5756,9 @@ function filterTickets(keepPage){
   const eng=document.getElementById('ticket-eng-filter')?.value||'';
   const problem=document.getElementById('ticket-problem-filter')?.value||'';
   const inv=document.getElementById('ticket-invoice-filter')?.value||'';
-  window._tkF={search:qRaw,status:s,type:tp,wc:wc,svc:svc,brand:brand,eng:eng,problem:problem,inv:inv};
-  const showAll=!!(q||s||inv||problem);
+  const pay=document.getElementById('ticket-pay-filter')?.value||'';
+  window._tkF={search:qRaw,status:s,type:tp,wc:wc,svc:svc,brand:brand,eng:eng,problem:problem,inv:inv,pay:pay};
+  const showAll=!!(q||s||inv||problem||pay);
   const f=allTickets.filter(t=>{
     const mQ=!q||[t.id,t.cname,t.serial,t.model,t.mobile,t.assigned_name,t.city].some(v=>(v||'').toLowerCase().includes(q));
     const mBrand=!brand||t.brand_name?.toLowerCase().includes(brand.toLowerCase());
@@ -5756,7 +5766,9 @@ function filterTickets(keepPage){
     const isNW=t.call_type==='Non-Warranty'||t.call_type==='Non-Warranty Repeat';
     const mInv=!inv||(inv==='pending'&&isNW&&INVOICE_ELIGIBLE_STATUSES.includes(t.status)&&!t.invoice_done)||(inv==='done'&&isNW&&INVOICE_ELIGIBLE_STATUSES.includes(t.status)&&t.invoice_done);
     const mProblem=!problem||(t.problem||'').toLowerCase().includes(problem.toLowerCase());
-    return mQ&&mOpen&&(!s||t.status===s)&&(!tp||t.call_type===tp)&&(!wc||t.wc_type===wc)&&(!svc||t.service_type===svc)&&mBrand&&(!eng||t.assigned_to===eng)&&mInv&&mProblem;
+    const _pi=pay?_nwPayInfo(t):null;
+    const mPay=!pay||(pay==='pending'&&_pi&&_pi.st!=='received')||(pay==='received'&&_pi&&_pi.st==='received');
+    return mQ&&mOpen&&(!s||t.status===s)&&(!tp||t.call_type===tp)&&(!wc||t.wc_type===wc)&&(!svc||t.service_type===svc)&&mBrand&&(!eng||t.assigned_to===eng)&&mInv&&mProblem&&mPay;
   });
   const pageInfo=_ticketPageSlice(f);
   document.getElementById('ticket-tbody').innerHTML=pageInfo.slice.map(t=>ticketRow(t)).join('')||'<tr><td colspan="12" style="text-align:center;padding:20px;color:var(--text-muted);">No results</td></tr>';
@@ -5771,11 +5783,14 @@ async function exportFilteredTickets(){
   const brand=document.getElementById('ticket-brand-filter')?.value||'';
   const eng=document.getElementById('ticket-eng-filter')?.value||'';
   const problem=document.getElementById('ticket-problem-filter')?.value||'';
+  const payF=document.getElementById('ticket-pay-filter')?.value||'';
   const filtered=allTickets.filter(t=>{
     const mQ=!q||[t.id,t.cname,t.serial,t.model,t.mobile,t.assigned_name,t.city].some(v=>(v||'').toLowerCase().includes(q));
     const mBrand=!brand||t.brand_name?.toLowerCase().includes(brand.toLowerCase());
     const mProblem=!problem||(t.problem||'').toLowerCase().includes(problem.toLowerCase());
-    return mQ&&(!s||t.status===s)&&(!tp||t.call_type===tp)&&(!wc||t.wc_type===wc)&&(!svc||t.service_type===svc)&&mBrand&&(!eng||t.assigned_to===eng)&&mProblem;
+    const _pi=payF?_nwPayInfo(t):null;
+    const mPay=!payF||(payF==='pending'&&_pi&&_pi.st!=='received')||(payF==='received'&&_pi&&_pi.st==='received');
+    return mQ&&(!s||t.status===s)&&(!tp||t.call_type===tp)&&(!wc||t.wc_type===wc)&&(!svc||t.service_type===svc)&&mBrand&&(!eng||t.assigned_to===eng)&&mProblem&&mPay;
   });
   if(!filtered.length){alert('No records to export.');return;}
 
@@ -5842,7 +5857,7 @@ async function exportFilteredTickets(){
     'Close Date','Close Time',
     'Travel Time (Visit→Work Start)','Repair Time (Work Start→Close)','Resolution Time (Open→Close)','Visit Gap (from prev close)',
     'Manual Time?','Manual Time Remark',
-    'Remarks'];
+    'Remarks','Payment Amount ₹','Payment Status','Payment Mode','Collected By','Received By','Received On'];
   const data=filtered.map(t=>{
     const closedAt=getClosedAt(t);
     const workStartAt=getWorkStartAt(t);
@@ -5862,12 +5877,13 @@ async function exportFilteredTickets(){
       manualRemark?'YES ⚠️':'-',
       manualRemark||'-',
       t.remarks||'-',
-    ];
+    ].concat(Object.values(_payExcelCols(t)));
   });
   const ws=XLSX.utils.aoa_to_sheet([headers,...data]);
   ws['!cols']=[{wch:13},{wch:18},{wch:13},{wch:13},{wch:12},{wch:13},{wch:15},{wch:14},{wch:13},{wch:10},{wch:18},{wch:20},{wch:12},{wch:11},{wch:16},{wch:14},{wch:14},{wch:14},{wch:12},{wch:11},{wch:24},{wch:24},{wch:22},{wch:22},{wch:10},{wch:35},{wch:30}];
   const wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,'Tickets');
+  XLSX.utils.book_append_sheet(wb,_paySummarySheet(filtered),'Payment Summary');
   XLSX.writeFile(wb,'BhaviCRM_Tickets_'+new Date().toISOString().slice(0,10)+'.xlsx');
 }
 
@@ -12384,6 +12400,7 @@ async function runFilteredReport(){
       <div style="display:flex;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
         <div class="kpi-card" style="flex:1;min-width:120px;padding:12px;"><div class="kpi-label">Results</div><div class="kpi-value" style="font-size:22px;">${tickets.length}</div></div>
         <div class="kpi-card" style="flex:1;min-width:120px;padding:12px;border-color:#0e9f6e;"><div class="kpi-label">Closed</div><div class="kpi-value" style="font-size:22px;color:#0e9f6e;">${tickets.filter(isTicketClosed).length}</div></div>
+        ${(function(){var r=0,ra=0,n=0,na=0;tickets.forEach(function(t){var pi=_nwPayInfo(t);if(!pi)return;if(pi.st==='received'){r++;ra+=pi.amt;}else{n++;na+=pi.amt;}});if(!r&&!n)return '';return '<div class="kpi-card" style="flex:1;min-width:140px;padding:12px;border-color:#16a34a;"><div class="kpi-label">✅ Payment Received</div><div class="kpi-value" style="font-size:20px;color:#16a34a;">'+r+' <span style="font-size:12px;">calls · ₹'+Math.round(ra).toLocaleString('en-IN')+'</span></div></div><div class="kpi-card" style="flex:1;min-width:140px;padding:12px;border-color:#dc2626;"><div class="kpi-label">❗ Payment Not Received</div><div class="kpi-value" style="font-size:20px;color:#dc2626;">'+n+' <span style="font-size:12px;">calls · ₹'+Math.round(na).toLocaleString('en-IN')+'</span></div></div>';})()}
         <div class="kpi-card" style="flex:1;min-width:120px;padding:12px;border-color:#7c3aed;"><div class="kpi-label">Revenue</div><div class="kpi-value" style="font-size:18px;">₹${totalRev.toFixed(0)}</div></div>
       </div>
       <div class="card">
@@ -12397,7 +12414,7 @@ async function runFilteredReport(){
             <td>${t.city||'-'}</td><td>${t.model||'-'}</td>
             <td><span class="badge badge-warranty">${t.call_type||'-'}</span></td>
             <td>${t.assigned_name||'-'}</td>
-            <td>${statusBadge(t.status)}</td>
+            <td>${statusBadge(t.status)}${_payBadge(t)}</td>
             <td>${rev>0?'₹'+rev.toFixed(0):'-'}</td>
           </tr>`;}).join('')||'<tr><td colspan="10" style="text-align:center;padding:30px;color:var(--text-muted);">No results found</td></tr>'}
           </tbody>
@@ -12494,12 +12511,14 @@ async function downloadFilteredReport(format){
         'Meter Start':_mStart,'Meter End':_mEnd,'Call KM':_callKm,
         'Parts Used':sp.map(s=>s.code+' '+s.name+' x'+s.qty).join('; '),
         'Parts Total':partsTotal.toFixed(2),'Labor':t.labor||0,'Other':t.other_charge||0,
-        'Grand Total':grand.toFixed(2)
+        'Grand Total':grand.toFixed(2),
+        ..._payExcelCols(t)
       };
     });
     const ws=XLSX.utils.json_to_sheet(data);
     const wb=XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb,ws,'Report');
+    XLSX.utils.book_append_sheet(wb,_paySummarySheet(tickets),'Payment Summary');
     XLSX.writeFile(wb,'bhavi_filtered_report_'+new Date().toLocaleDateString('en-CA')+'.xlsx');
   }else{
     const win=window.open('','_blank');
@@ -12672,6 +12691,88 @@ function _pcBreakdown(t){
   return {parts:sp,labor:lab,other:oth,total:fin>0?fin:(sp+lab+oth)};
 }
 function _pcAmount(t){return _pcBreakdown(t).total;}
+// ── Payment status of a call (Non-Warranty / chargeable) for All Tickets, Excel & Dashboard ──
+// received  = admin/accountant marked it received in Payment Collection
+// collected = engineer took it (payment_mode set) but not yet marked received
+// due       = call finished with a charge but no payment recorded yet
+var _PAY_FINAL_STATUSES=['Closed','Delivered','Customer Reject'];
+function _nwPayInfo(t){
+  var ct=t.call_type||'';
+  var isNW=(ct==='Non-Warranty'||ct==='Non-Warranty Repeat'||ct==='Other');
+  if(!isNW&&!t.payment_mode)return null;
+  if(!t.payment_mode&&_PAY_FINAL_STATUSES.indexOf(t.status)===-1)return null;
+  var amt=_pcAmount(t);
+  if(!(amt>0))return null;
+  return {amt:amt,st:t.payment_received?'received':(t.payment_mode?'collected':'due')};
+}
+function _payModeText(t){
+  var sp=t.payment_splits;if(typeof sp==='string'){try{sp=JSON.parse(sp);}catch(e){sp=null;}}
+  if(Array.isArray(sp)&&sp.length>1)return sp.map(function(x){return x.mode+' ₹'+x.amount;}).join(' + ');
+  return t.payment_mode||'-';
+}
+function _payBadge(t){
+  var pi=_nwPayInfo(t);if(!pi)return '';
+  var base='display:inline-block;margin-top:3px;border-radius:99px;padding:2px 8px;font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;';
+  var amt='₹'+Number(pi.amt).toLocaleString('en-IN',{maximumFractionDigits:0});
+  var clk=' onclick="event.stopPropagation();showTicketPayment(\''+t.id+'\')" title="Click for payment details"';
+  if(pi.st==='received')return '<div><span'+clk+' style="'+base+'background:#dcfce7;color:#166534;border:1px solid #86efac;">'+amt+' ✅ Received</span></div>';
+  if(pi.st==='collected')return '<div><span'+clk+' style="'+base+'background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">'+amt+' ⏳ Collected, not received</span></div>';
+  return '<div><span'+clk+' style="'+base+'background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;">'+amt+' ❗ Payment pending</span></div>';
+}
+function showTicketPayment(id){
+  var t=(allTickets||[]).find(function(x){return x.id===id;});if(!t)return;
+  var pi=_nwPayInfo(t);if(!pi)return;
+  var b=_pcBreakdown(t);
+  var fd=function(d){return d?new Date(d).toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true}):'-';};
+  var row=function(k,v){return '<tr><td style="padding:6px 8px;color:var(--text-muted);font-size:12px;white-space:nowrap;">'+k+'</td><td style="padding:6px 8px;font-weight:600;font-size:13px;">'+v+'</td></tr>';};
+  var stHtml=pi.st==='received'?'<span style="color:#166534;">✅ Received</span>':pi.st==='collected'?'<span style="color:#92400e;">⏳ Collected by engineer — not yet received</span>':'<span style="color:#991b1b;">❗ Payment not recorded yet</span>';
+  var old=document.getElementById('tkt-pay-modal');if(old)old.remove();
+  var ov=document.createElement('div');ov.className='modal-overlay';ov.id='tkt-pay-modal';ov.style.display='flex';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:420px;"><div style="padding:18px;">'
+    +'<div style="font-size:16px;font-weight:800;margin-bottom:2px;">💰 Payment — '+escHtml(t.id)+'</div>'
+    +'<div style="font-size:12px;color:var(--text-muted);margin-bottom:10px;">'+escHtml(t.cname||'')+'</div>'
+    +'<table style="width:100%;border-collapse:collapse;">'
+    +row('Status',stHtml)
+    +row('Total Amount','₹'+b.total.toFixed(0)+' <span style="font-weight:400;font-size:11px;color:var(--text-muted);">(Parts ₹'+b.parts.toFixed(0)+' · Labor ₹'+b.labor.toFixed(0)+(b.other?' · Other ₹'+b.other.toFixed(0):'')+')</span>')
+    +row('Payment Mode',escHtml(_payModeText(t)))
+    +row('Collected By',escHtml(t.payment_collected_by||t.assigned_name||'-'))
+    +row('Call Status',escHtml(t.status||'-'))
+    +(pi.st==='received'?row('Received By',escHtml(t.payment_received_by||'-'))+row('Received On',fd(t.payment_received_at)):'')
+    +'</table>'
+    +'<button class="btn btn-outline" style="width:100%;margin-top:12px;" onclick="document.getElementById(\'tkt-pay-modal\').remove()">Close</button>'
+    +'</div></div>';
+  ov.onclick=function(e){if(e.target===ov)ov.remove();};
+  document.body.appendChild(ov);
+}
+// Excel columns + summary shared by every ticket export
+function _payExcelCols(t){
+  var pi=_nwPayInfo(t);
+  if(!pi)return {'Payment Amount ₹':'','Payment Status':'','Payment Mode':'','Collected By':'','Received By':'','Received On':''};
+  return {
+    'Payment Amount ₹':Math.round(pi.amt),
+    'Payment Status':pi.st==='received'?'RECEIVED':pi.st==='collected'?'COLLECTED - NOT RECEIVED':'PAYMENT PENDING',
+    'Payment Mode':t.payment_mode?_payModeText(t):'',
+    'Collected By':t.payment_collected_by||(t.payment_mode?t.assigned_name:'')||'',
+    'Received By':t.payment_received?(t.payment_received_by||''):'',
+    'Received On':t.payment_received&&t.payment_received_at?new Date(t.payment_received_at).toLocaleString('en-IN'):''
+  };
+}
+function _paySummarySheet(tickets){
+  var c={received:{n:0,a:0},collected:{n:0,a:0},due:{n:0,a:0}};
+  (tickets||[]).forEach(function(t){var pi=_nwPayInfo(t);if(!pi)return;c[pi.st].n++;c[pi.st].a+=pi.amt;});
+  var tot=c.received.n+c.collected.n+c.due.n,totA=c.received.a+c.collected.a+c.due.a;
+  var notRecN=c.collected.n+c.due.n,notRecA=c.collected.a+c.due.a;
+  var rows=[
+    ['Payment Summary (Non-Warranty / chargeable calls in this report)','',''],
+    ['','Calls','Amount ₹'],
+    ['Total calls with a charge',tot,Math.round(totA)],
+    ['✅ Payment RECEIVED',c.received.n,Math.round(c.received.a)],
+    ['⏳ Collected by engineer, NOT yet received',c.collected.n,Math.round(c.collected.a)],
+    ['❗ Payment not recorded yet',c.due.n,Math.round(c.due.a)],
+    ['🔴 TOTAL NOT RECEIVED (balance)',notRecN,Math.round(notRecA)]
+  ];
+  var ws=XLSX.utils.aoa_to_sheet(rows);ws['!cols']=[{wch:48},{wch:10},{wch:14}];return ws;
+}
 function pcShowBreakdown(ticketId){
   const t=(window._pcTickets||[]).find(function(x){return x.id===ticketId;});
   if(!t)return;
