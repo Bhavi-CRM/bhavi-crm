@@ -8052,6 +8052,13 @@ async function quickStatusChange(id,status){
         else if(data.payment_mode&&_msg.indexOf('payment_mode')!==-1){delete data.payment_mode;await sb('tickets','PATCH',data,`?id=eq.${id}`);}
         else throw pe;
       }
+      // Cash taken at the counter → ask whether to put it in the Cash Book (can skip)
+      try{
+        const _cashAmt=_pcCashAmount({payment_mode:data.payment_mode,payment_splits:paymentData.payment_splits,final_charges:data.final_charges,service_charges:data.service_charges,spares:[]});
+        if(_cashAmt>0){
+          _pcAskCashBook(Object.assign({},t,{cname:data.cname||t.cname,payment_collected_by:currentUser.name}),_cashAmt,'delivery');
+        }
+      }catch(_ce){}
       currentSpares=[];
       closeModal('modal-ticket');
       if(currentPage==='tickets')renderTickets();else renderDashboard();
@@ -12803,7 +12810,7 @@ async function renderPaymentCollection(view){
   pc.innerHTML='<div class="loading">Loading...</div>';
   try{
     const canManage=_pcCanManage();
-    let q='?payment_mode=not.is.null&select=id,cname,mobile,area,model,payment_mode,service_charges,final_charges,labor,other_charge,spares,updated_at,assigned_to,assigned_name,payment_received,payment_received_at,payment_received_by,payment_collected_by,payment_collected_by_id,invoice_done,invoice_no&order=updated_at.desc';
+    let q='?payment_mode=not.is.null&select=id,cname,mobile,area,model,status,service_type,call_type,payment_splits,payment_mode,service_charges,final_charges,labor,other_charge,spares,updated_at,assigned_to,assigned_name,payment_received,payment_received_at,payment_received_by,payment_collected_by,payment_collected_by_id,invoice_done,invoice_no&order=updated_at.desc';
     if(!canManage){
       // A Carry-In device's payment is attributed to whoever actually
       // COLLECTED it at handover (payment_collected_by_id), which is often
@@ -12818,11 +12825,11 @@ async function renderPaymentCollection(view){
       tickets=await sb('tickets','GET',null,q);
     }catch(qe){
       const _qmsg=String(qe.message||'');
-      if(_qmsg.indexOf('payment_collected_by')!==-1){
+      if(_qmsg.indexOf('payment_collected_by')!==-1||_qmsg.indexOf('payment_splits')!==-1){
         // Column(s) not added yet — retry without them so the page still
         // works (falls back to the old assigned_to-only visibility).
         const myId=currentUser.eng_id||currentUser.user_id;
-        let q2='?payment_mode=not.is.null&select=id,cname,mobile,area,model,payment_mode,service_charges,final_charges,labor,other_charge,spares,updated_at,assigned_to,assigned_name,payment_received,payment_received_at,payment_received_by,invoice_done,invoice_no&order=updated_at.desc';
+        let q2='?payment_mode=not.is.null&select=id,cname,mobile,area,model,status,service_type,call_type,payment_mode,service_charges,final_charges,labor,other_charge,spares,updated_at,assigned_to,assigned_name,payment_received,payment_received_at,payment_received_by,invoice_done,invoice_no&order=updated_at.desc';
         if(!canManage)q2+='&assigned_to=eq.'+encodeURIComponent(myId);
         tickets=await sb('tickets','GET',null,q2);
       }else if(_qmsg.indexOf('payment_received')!==-1){
@@ -12962,12 +12969,33 @@ function _pcCashAmount(t){
   }
   return /^\s*cash\s*$/i.test(String(t.payment_mode||''))?_pcAmount(t):0;
 }
-function _pcAskCashBook(t,cash){
+async function _cbFindTicketEntry(ticketId){
+  const r=await sb('cash_book','GET',null,'?entry_type=eq.in&is_deleted=eq.false&note=ilike.'+encodeURIComponent('*Ticket '+ticketId+' *')+'&select=id,amount,entry_date&limit=1');
+  return (r&&r[0])||null;
+}
+// Carry-In delivery paid in CASH: put the cash into the Cash Book right away
+// (customer, ticket id, engineer) — no extra question, same as the On-Site flow
+// but done at the counter. Returns true when an entry exists afterwards.
+async function _cbAddDeliveryCash(t,cash,collector){
+  if(!(cash>0))return false;
+  try{
+    if(await _cbFindTicketEntry(t.id))return true; // never twice
+    const eng=t.assigned_name||'-';
+    await sb('cash_book','POST',{entry_type:'in',party:t.cname||'Customer',category:null,amount:cash,
+      note:'Ticket '+t.id+' • Engineer: '+eng+' • Carry In delivery (collected by '+(collector||'-')+')',
+      entry_date:_cbToday(),created_by:currentUser.user_id,created_by_name:currentUser.name});
+    return true;
+  }catch(e){
+    alert('✅ Delivered and payment saved, BUT the Cash Book entry could not be added ('+(e.message||e)+').\n\nPlease add ₹'+cash+' for '+(t.cname||'')+' / '+t.id+' in Cash Book manually.');
+    return false;
+  }
+}
+function _pcAskCashBook(t,cash,src){
   const old=document.getElementById('pc-cb-modal');if(old)old.remove();
   const d=document.createElement('div');d.id='pc-cb-modal';
   d.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:10000;display:flex;align-items:center;justify-content:center;';
   d.innerHTML='<div style="background:var(--card);border-radius:14px;box-shadow:0 8px 32px rgba(0,0,0,.25);padding:20px;max-width:400px;width:92vw;">'
-    +'<div style="font-size:16px;font-weight:800;margin-bottom:6px;">✅ Marked as Received</div>'
+    +'<div style="font-size:16px;font-weight:800;margin-bottom:6px;">'+(src==='delivery'?'✅ Delivered':'✅ Marked as Received')+'</div>'
     +'<div style="font-size:14px;margin-bottom:12px;">Add this cash to the <b>Cash Book</b>?</div>'
     +'<div style="background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.7;">'
     +'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><b>Amount received (₹):</b> <input id="pc-cb-amt" type="number" min="1" step="any" value="'+cash+'" style="width:110px;border:2px solid #16a34a;border-radius:8px;padding:5px 8px;font-size:16px;font-weight:800;color:#166534;background:#fff;"> <span style="color:var(--text-muted);font-size:11px;">(Cash In) — change if the customer paid a different amount</span></div>'
@@ -12978,7 +13006,7 @@ function _pcAskCashBook(t,cash){
     +'<div id="pc-cb-err" style="color:#dc2626;font-size:12px;margin-top:8px;"></div>'
     +'<div style="display:flex;gap:8px;margin-top:14px;"><button class="btn btn-outline" style="flex:1;" onclick="document.getElementById(\'pc-cb-modal\').remove()">No, skip</button>'
     +'<button class="btn btn-primary" id="pc-cb-yes" style="flex:1;" onclick="_pcAddToCashBook(\''+String(t.id).replace(/'/g,"\\'")+'\')">Yes, add to Cash Book</button></div></div>';
-  window._pcCbPending={t:t,cash:cash};
+  window._pcCbPending={t:t,cash:cash,src:src||''};
   document.body.appendChild(d);
 }
 async function _pcAddToCashBook(ticketId){
@@ -12993,7 +13021,7 @@ async function _pcAddToCashBook(ticketId){
     const dup=await sb('cash_book','GET',null,'?entry_type=eq.in&is_deleted=eq.false&note=ilike.'+encodeURIComponent('*'+tag+' *')+'&select=id,amount');
     if(dup&&dup.length&&!confirm('This ticket already has a Cash Book entry ('+_cbFmt(dup[0].amount)+').\n\nAdd another one anyway?')){if(btn)btn.disabled=false;return;}
     const eng=t.payment_collected_by||t.assigned_name||'';
-    await sb('cash_book','POST',{entry_type:'in',party:t.cname||'Customer',category:null,amount:cash,note:tag+' • Engineer: '+(eng||'-')+' • via Payment Collection'+(cash!==collected?' • (collected '+_cbFmt(collected)+', received '+_cbFmt(cash)+')':''),entry_date:_cbToday(),created_by:currentUser.user_id,created_by_name:currentUser.name});
+    await sb('cash_book','POST',{entry_type:'in',party:t.cname||'Customer',category:null,amount:cash,note:tag+' • Engineer: '+(eng||'-')+(pend.src==='delivery'?' • Carry In delivery (collected by '+(t.payment_collected_by||'-')+')':' • via Payment Collection')+(cash!==collected?' • (collected '+_cbFmt(collected)+', received '+_cbFmt(cash)+')':''),entry_date:_cbToday(),created_by:currentUser.user_id,created_by_name:currentUser.name});
     window._pcCbPending=null;
     const m=document.getElementById('pc-cb-modal');if(m)m.remove();
     showToastWI('✅ '+_cbFmt(cash)+' added to Cash Book');
@@ -13005,7 +13033,14 @@ async function _pcAddToCashBook(ticketId){
 async function pcToggleReceived(ticketId,received){
   if(!_pcCanManage())return;
   const t=(window._pcTickets||[]).find(function(x){return x.id===ticketId;});
-  if(received){
+  // Carry-In cash was already entered in the Cash Book at delivery → only confirm.
+  let cbEntry=null;
+  if(received&&t&&t.service_type==='Carry In'&&_pcCashAmount(t)>0){
+    try{cbEntry=await _cbFindTicketEntry(t.id);}catch(e){cbEntry=null;}
+  }
+  if(received&&cbEntry){
+    if(!confirm('Cash Book ma entry already thai gai chhe (₹'+Number(cbEntry.amount).toLocaleString('en-IN')+').\n\nTicket: '+ticketId+(t.cname?'\nCustomer: '+t.cname:'')+'\n\nCash/payment aavi gayu chhe — mark as RECEIVED?'))return;
+  }else if(received){
     const amt=t?_pcAmount(t).toFixed(0):'?';
     const who=t?(t.cname||''):'';
     if(!confirm('Confirm payment received?\n\nTicket: '+ticketId+(who?'\nCustomer: '+who:'')+'\nAmount: ₹'+amt+'\n\nThis marks it as collected/handed over to office.'))return;
@@ -13021,7 +13056,7 @@ async function pcToggleReceived(ticketId,received){
     else{await sb('tickets','PATCH',patch,'?id=eq.'+ticketId);}
     renderPaymentCollection(window._pcView||'pending');
     // Cash payments: offer to put the same cash straight into the Cash Book
-    if(received&&t&&typeof _cbCanView==='function'&&_cbCanView()){
+    if(received&&t&&!cbEntry&&typeof _cbCanView==='function'&&_cbCanView()){
       const cash=_pcCashAmount(t);
       if(cash>0)_pcAskCashBook(t,cash);
     }
