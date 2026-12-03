@@ -12684,10 +12684,23 @@ function _pcBreakdown(t){
   // silently showing ₹0 for those. Parts/Labor/Other are always computed
   // from their own fields regardless, so the bifurcation is available even
   // when final_charges is the one driving the displayed total.
-  const sp=(t.spares||[]).reduce(function(a,s){return a+(s.qty||0)*(s.price||0);},0);
+  // Only parts that were actually BILLED count: a spare still flagged
+  // requested:true was added but never approved by the customer, and on a
+  // Customer Reject nothing but the visit/inspection charge is collected.
+  const isReject=t.status==='Customer Reject';
+  const sp=isReject?0:(t.spares||[]).filter(function(s){return !s.requested;}).reduce(function(a,s){return a+(s.qty||0)*(s.price||0);},0);
   const lab=parseFloat(t.labor)||parseFloat(t.service_charges)||0;
   const oth=parseFloat(t.other_charge)||0;
   const fin=parseFloat(t.final_charges)||0;
+  // What the engineer ACTUALLY collected is the sum of the payment splits he
+  // entered in the Payment Confirmation popup — that is the real money, so it
+  // wins over any estimate rebuilt from parts/labor.
+  let spl=t.payment_splits;if(typeof spl==='string'){try{spl=JSON.parse(spl);}catch(e){spl=null;}}
+  const paid=Array.isArray(spl)?spl.reduce(function(a,x){return a+(parseFloat(x&&x.amount)||0);},0):0;
+  if(paid>0){
+    const parts=Math.min(sp,paid);
+    return {parts:parts,labor:Math.max(0,paid-parts-oth),other:Math.min(oth,paid-parts),total:paid};
+  }
   return {parts:sp,labor:lab,other:oth,total:fin>0?fin:(sp+lab+oth)};
 }
 function _pcAmount(t){return _pcBreakdown(t).total;}
