@@ -12970,7 +12970,8 @@ function _pcAskCashBook(t,cash){
     +'<div style="font-size:16px;font-weight:800;margin-bottom:6px;">✅ Marked as Received</div>'
     +'<div style="font-size:14px;margin-bottom:12px;">Add this cash to the <b>Cash Book</b>?</div>'
     +'<div style="background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.7;">'
-    +'<div><b>Amount:</b> <span style="font-size:16px;font-weight:800;color:#166534;">'+_cbFmt(cash)+'</span> <span style="color:var(--text-muted);">(Cash In)</span></div>'
+    +'<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><b>Amount received (₹):</b> <input id="pc-cb-amt" type="number" min="1" step="any" value="'+cash+'" style="width:110px;border:2px solid #16a34a;border-radius:8px;padding:5px 8px;font-size:16px;font-weight:800;color:#166534;background:#fff;"> <span style="color:var(--text-muted);font-size:11px;">(Cash In) — change if the customer paid a different amount</span></div>'
+    +'<div style="font-size:11px;color:var(--text-muted);">Collected by engineer: '+_cbFmt(cash)+'</div>'
     +'<div><b>Customer:</b> '+escHtml(t.cname||'-')+'</div>'
     +'<div><b>Ticket:</b> '+escHtml(t.id)+'</div>'
     +'<div><b>Engineer:</b> '+escHtml(t.payment_collected_by||t.assigned_name||'-')+'</div></div>'
@@ -12982,7 +12983,9 @@ function _pcAskCashBook(t,cash){
 }
 async function _pcAddToCashBook(ticketId){
   const pend=window._pcCbPending;if(!pend||pend.t.id!==ticketId)return;
-  const t=pend.t,cash=pend.cash,btn=document.getElementById('pc-cb-yes'),err=document.getElementById('pc-cb-err');
+  const t=pend.t,collected=pend.cash,btn=document.getElementById('pc-cb-yes'),err=document.getElementById('pc-cb-err');
+  const cash=Math.round((parseFloat(document.getElementById('pc-cb-amt')?.value)||0)*100)/100;
+  if(!(cash>0)){if(err)err.textContent='Enter a valid amount.';return;}
   if(btn)btn.disabled=true;
   try{
     const tag='Ticket '+t.id;
@@ -12990,7 +12993,7 @@ async function _pcAddToCashBook(ticketId){
     const dup=await sb('cash_book','GET',null,'?entry_type=eq.in&is_deleted=eq.false&note=ilike.'+encodeURIComponent('*'+tag+' *')+'&select=id,amount');
     if(dup&&dup.length&&!confirm('This ticket already has a Cash Book entry ('+_cbFmt(dup[0].amount)+').\n\nAdd another one anyway?')){if(btn)btn.disabled=false;return;}
     const eng=t.payment_collected_by||t.assigned_name||'';
-    await sb('cash_book','POST',{entry_type:'in',party:t.cname||'Customer',category:null,amount:cash,note:tag+' • Engineer: '+(eng||'-')+' • via Payment Collection',entry_date:_cbToday(),created_by:currentUser.user_id,created_by_name:currentUser.name});
+    await sb('cash_book','POST',{entry_type:'in',party:t.cname||'Customer',category:null,amount:cash,note:tag+' • Engineer: '+(eng||'-')+' • via Payment Collection'+(cash!==collected?' • (collected '+_cbFmt(collected)+', received '+_cbFmt(cash)+')':''),entry_date:_cbToday(),created_by:currentUser.user_id,created_by_name:currentUser.name});
     window._pcCbPending=null;
     const m=document.getElementById('pc-cb-modal');if(m)m.remove();
     showToastWI('✅ '+_cbFmt(cash)+' added to Cash Book');
