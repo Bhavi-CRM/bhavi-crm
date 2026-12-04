@@ -3193,6 +3193,37 @@ function _cbFmt(n){n=Number(n)||0;return (n<0?'-':'')+'₹'+Math.abs(n).toLocale
 function _cbNice(ds){var p=ds.split('-');return p[2]+'/'+p[1]+'/'+p[0];}
 var _CB_PLUS=['in','opening','topup','adjust_plus'];
 function _cbSigned(r){var a=Number(r.amount)||0;return _CB_PLUS.indexOf(r.entry_type)!==-1?a:-a;}
+// Short, clickable ledger note for ticket-linked entries (view-only history on click)
+function _cbNoteHTML(note){
+  var n=String(note==null?'':note);
+  var m=n.match(/^Ticket\s+(\S+)\s+•\s+Engineer:\s*([^•]*?)\s*(?:•\s*(.*))?$/);
+  if(!m)return _cbE(n);
+  var id=m[1],eng=m[2],rest=m[3]||'',kind=/carry in/i.test(rest)?'Carry In':(/payment collection/i.test(rest)?'Pay. Collection':'');
+  var extra=(rest.match(/\(collected [^)]*received[^)]*\)/)||[''])[0];
+  return '<a href="javascript:void(0)" onclick="_cbShowHistory(\''+id.replace(/'/g,'')+'\')" style="color:#2563eb;font-weight:700;text-decoration:underline;" title="View call history">'+_cbE(id)+'</a>'
+    +' <span style="color:var(--text-muted);">· '+(kind?_cbE(kind)+' · ':'')+_cbE(eng)+(extra?' '+_cbE(extra):'')+'</span>';
+}
+async function _cbShowHistory(id){
+  var old=document.getElementById('cb-hist-modal');if(old)old.remove();
+  var d=document.createElement('div');d.id='cb-hist-modal';
+  d.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:10000;display:flex;align-items:center;justify-content:center;';
+  d.onclick=function(e){if(e.target===d)d.remove();};
+  d.innerHTML='<div style="background:var(--card);border-radius:14px;padding:18px;max-width:520px;width:94vw;max-height:85vh;overflow:auto;box-shadow:0 8px 32px rgba(0,0,0,.25);"><div style="font-weight:800;font-size:15px;">📜 '+_cbE(id)+' — History</div><div id="cb-hist-body" style="margin-top:10px;font-size:13px;">Loading…</div><button class="btn btn-outline" style="width:100%;margin-top:12px;" onclick="document.getElementById(\'cb-hist-modal\').remove()">Close</button></div>';
+  document.body.appendChild(d);
+  var b=document.getElementById('cb-hist-body');
+  try{
+    var r=await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)+'&select=id,cname,model,status,service_type,assigned_name,timeline');
+    var t=r&&r[0];if(!t){b.textContent='Ticket not found.';return;}
+    var tl=t.timeline;if(typeof tl==='string'){try{tl=JSON.parse(tl);}catch(e){tl=[];}}
+    tl=Array.isArray(tl)?tl:[];
+    var h='<div style="background:var(--bg);border-radius:10px;padding:8px 10px;margin-bottom:10px;line-height:1.6;"><b>'+_cbE(t.cname||'')+'</b>'+(t.model?' · '+_cbE(t.model):'')+'<br>Status: <b>'+_cbE(t.status||'-')+'</b> · '+_cbE(t.service_type||'')+' · Eng: '+_cbE(t.assigned_name||'-')+'</div>';
+    h+=tl.length?tl.slice().reverse().map(function(e){
+      var at=e.at?new Date(e.at).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'';
+      return '<div style="padding:6px 0;border-bottom:1px solid var(--border);"><b>'+_cbE(e.action||e.status||'')+'</b>'+(e.note?' — '+_cbE(e.note):'')+'<div style="font-size:11px;color:var(--text-muted);">'+_cbE(e.by||'')+(at?' · '+at:'')+'</div></div>';
+    }).join(''):'<div style="color:var(--text-muted);">No history.</div>';
+    b.innerHTML=h;
+  }catch(e){b.textContent='Could not load: '+(e.message||e);}
+}
 function _cbE(s){return escHtml(String(s==null?'':s));}
 function _cbRange(){
   var c=window._cb,t=new Date(),today=_cbToday(),f=today,to=today;
@@ -3331,7 +3362,7 @@ function _cbLedgerHTML(rows){
       +'<td style="padding:8px 12px;white-space:nowrap;color:var(--text-muted);">'+tm+'</td>'
       +'<td style="padding:8px 12px;">'+_cbTypeBadge(r)+'</td>'
       +'<td style="padding:8px 12px;font-weight:600;">'+_cbE(r.party)+edited+'</td>'
-      +'<td style="padding:8px 12px;color:var(--text-muted);">'+_cbE(r.note)+'</td>'
+      +'<td style="padding:8px 12px;color:var(--text-muted);">'+_cbNoteHTML(r.note)+'</td>'
       +'<td style="padding:8px 12px;color:var(--text-muted);white-space:nowrap;">'+_cbE(r.created_by_name||r.created_by)+'</td>'
       +'<td style="padding:8px 12px;text-align:right;font-weight:700;color:'+(s>=0?'#16a34a':'#dc2626')+';white-space:nowrap;">'+(s>=0?'+':'−')+_cbFmt(Math.abs(s))+'</td>'
       +'<td style="padding:8px 12px;text-align:right;font-weight:700;white-space:nowrap;">'+(del?'—':_cbFmt(bm[r.id]))+'</td>'
@@ -3641,7 +3672,7 @@ function _cbCountsHTML(){
       +'<td style="padding:8px 12px;">'+_cbE(r.counted_by_name||r.counted_by)+'</td><td style="padding:8px 12px;font-size:12px;color:var(--text-muted);">'+_cbE(ds)+'</td>'
       +'<td style="padding:8px 12px;text-align:right;font-weight:700;">'+_cbFmt(r.counted_total)+'</td><td style="padding:8px 12px;text-align:right;color:var(--text-muted);">'+_cbFmt(r.system_balance)+'</td>'
       +'<td style="padding:8px 12px;text-align:right;font-weight:700;color:'+(df===0?'#15803d':df<0?'#dc2626':'#d97706')+';">'+(df===0?'✅ Match':(df>0?'+':'−')+_cbFmt(Math.abs(df)))+'</td>'
-      +'<td style="padding:8px 12px;color:var(--text-muted);">'+_cbE(r.note)+'</td></tr>';
+      +'<td style="padding:8px 12px;color:var(--text-muted);">'+_cbNoteHTML(r.note)+'</td></tr>';
   });
   return h+'</tbody></table></div></div>';
 }
