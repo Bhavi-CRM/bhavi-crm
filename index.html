@@ -3212,11 +3212,28 @@ async function _cbShowHistory(id){
   document.body.appendChild(d);
   var b=document.getElementById('cb-hist-body');
   try{
-    var r=await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)+'&select=id,cname,model,status,service_type,assigned_name,timeline');
+    var r=await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)+'&select=id,cname,model,status,service_type,call_type,assigned_name,timeline,spares,labor,service_charges,other_charge,final_charges,payment_splits');
     var t=r&&r[0];if(!t){b.textContent='Ticket not found.';return;}
     var tl=t.timeline;if(typeof tl==='string'){try{tl=JSON.parse(tl);}catch(e){tl=[];}}
     tl=Array.isArray(tl)?tl:[];
     var h='<div style="background:var(--bg);border-radius:10px;padding:8px 10px;margin-bottom:10px;line-height:1.6;"><b>'+_cbE(t.cname||'')+'</b>'+(t.model?' · '+_cbE(t.model):'')+'<br>Status: <b>'+_cbE(t.status||'-')+'</b> · '+_cbE(t.service_type||'')+' · Eng: '+_cbE(t.assigned_name||'-')+'</div>';
+    var sps=Array.isArray(t.spares)?t.spares:[];
+    if(sps.length||t.labor||t.service_charges||t.final_charges){
+      var bd=(typeof _pcBreakdown==='function')?_pcBreakdown(t):{parts:0,labor:0,other:0,total:0};
+      var inr=function(n){return '₹'+Number(n||0).toLocaleString('en-IN');};
+      var isRej=t.status==='Customer Reject';
+      h+='<div style="border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin-bottom:10px;"><div style="font-weight:700;margin-bottom:4px;">🔧 Parts & Charges</div>';
+      if(sps.length){
+        h+=sps.map(function(x){
+          var amt=(x.qty||1)*(x.price||0),na=isRej||x.requested;
+          return '<div style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;'+(na?'color:var(--text-muted);text-decoration:line-through;':'')+'"><span>'+_cbE(x.code||'')+' · '+_cbE(x.name||'')+' × '+(x.qty||1)+(na?' <i>(not billed)</i>':'')+'</span><b>'+inr(amt)+'</b></div>';
+        }).join('');
+      }else h+='<div style="color:var(--text-muted);">No parts used</div>';
+      h+='<div style="display:flex;justify-content:space-between;padding:3px 0;border-top:1px dashed var(--border);margin-top:4px;"><span>Parts</span><b>'+inr(bd.parts)+'</b></div>'
+        +'<div style="display:flex;justify-content:space-between;padding:3px 0;"><span>Labour / Service</span><b>'+inr(bd.labor)+'</b></div>'
+        +(bd.other?'<div style="display:flex;justify-content:space-between;padding:3px 0;"><span>Other</span><b>'+inr(bd.other)+'</b></div>':'')
+        +'<div style="display:flex;justify-content:space-between;padding:4px 0;border-top:1px solid var(--border);font-size:14px;"><span><b>TOTAL</b></span><b>'+inr(bd.total)+'</b></div></div>';
+    }
     h+=tl.length?tl.slice().reverse().map(function(e){
       var at=e.at?new Date(e.at).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'';
       return '<div style="padding:6px 0;border-bottom:1px solid var(--border);"><b>'+_cbE(e.action||e.status||'')+'</b>'+(e.note?' — '+_cbE(e.note):'')+'<div style="font-size:11px;color:var(--text-muted);">'+_cbE(e.by||'')+(at?' · '+at:'')+'</div></div>';
@@ -15716,7 +15733,7 @@ async function resetNavPermsForEmp(){
 async function renderTelegramSettings(){
   await loadTGSettings();
   var engs=[];
-  try{engs=await sb('users','GET',null,'?role=eq.engineer&order=name&select=id,name,eng_id,user_id');}catch(ex){engs=[];}
+  try{engs=await sb('users','GET',null,'?role=eq.engineer&is_active=eq.true&order=name&select=id,name,eng_id,user_id');}catch(ex){engs=[];}
   var adminChat=TG_ADMIN_CHAT||'';
   var rows=engs.map(function(e){
     var uid=e.eng_id||e.user_id||'';
@@ -27044,8 +27061,8 @@ function _inqEngOptions(selectedId){
 async function _loadInqEngList(){
   if(window._inqEngList&&window._inqEngList.length)return;
   try{
-    var engs=await sb('users','GET',null,'?role=eq.engineer&select=user_id,name&order=name.asc');
-    if(!engs||!engs.length)engs=await sb('users','GET',null,'?select=user_id,name,role&order=name.asc');
+    var engs=await sb('users','GET',null,'?role=eq.engineer&is_active=eq.true&select=user_id,name&order=name.asc');
+    if(!engs||!engs.length)engs=await sb('users','GET',null,'?is_active=eq.true&select=user_id,name,role&order=name.asc');
     window._inqEngList=(engs||[]).filter(function(e){return !e.role||e.role==='engineer';});
   }catch(ex){window._inqEngList=[];}
 }
@@ -28349,7 +28366,7 @@ async function renderAttendanceReport(){
     +'</div>';
   // Load employees for filter
   try{
-    var emps=await sb('users','GET',null,'?order=name');
+    var emps=await sb('users','GET',null,'?is_active=eq.true&order=name');
     var sel=document.getElementById('att-emp');
     if(sel)emps.filter(function(e){return!ATT_EXCLUDED_IDS.includes(e.eng_id||e.user_id);}).forEach(function(e){var o=document.createElement('option');o.value=e.user_id;o.textContent=e.name+(e.role==='engineer'?' (Eng)':' (WC)');sel.appendChild(o);});
   }catch(e){}
@@ -29739,7 +29756,7 @@ async function openAttAddModal(){
     +'</div></div>';
   document.body.appendChild(ol);
   try{
-    var allUsers=await sb('users','GET',null,'?order=name');
+    var allUsers=await sb('users','GET',null,'?is_active=eq.true&order=name');
     // Exclude true admins only — WC accounts can be stored as role='admin' with
     // role_type='work_controller', and those must still appear here.
     var emps=(allUsers||[]).filter(function(e){return !(e.role==='admin'&&e.role_type!=='work_controller')&&!ATT_EXCLUDED_IDS.includes(e.eng_id||e.user_id);});
