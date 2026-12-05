@@ -16368,126 +16368,147 @@ async function printJobSheet(){
   const isW=t.call_type&&(t.call_type==='Warranty'||t.call_type==='Warranty Repeat'||t.call_type==='AMC');const isOOC=t.warranty_coverage==='Out of Coverage';
   const logoHtml=logoData?`<img src="${logoData}" style="max-height:50px;max-width:140px;object-fit:contain;">`:'';
   const win=window.open('','_blank','width=820,height=1000');
-  win.document.write(`<!DOCTYPE html><html><head><title>JS-${t.id}</title><style>*{box-sizing:border-box;margin:0;padding:0;}body{font-family:Arial,sans-serif;font-size:10.5px;color:#000;padding:8px;}
-    .header{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #333;padding-bottom:6px;margin-bottom:6px;}
-    .co-name{font-size:14px;font-weight:900;}.co-info{font-size:8.5px;color:#333;margin-top:1px;line-height:1.4;}
-    .js-right{text-align:right;}.js-title{font-size:12px;font-weight:700;}
-    .section{border:1px solid #999;border-radius:3px;margin-bottom:4px;}
-    .sec-title{background:#e8e8e8;padding:3px 8px;font-weight:700;font-size:9px;text-transform:uppercase;}
-    .sec-body{padding:4px 8px;}.row2{display:grid;grid-template-columns:1fr 1fr;gap:5px;}.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;}
-    .field{margin-bottom:2px;}.field label{font-size:7.5px;color:#555;text-transform:uppercase;display:block;}.field .val{font-size:10px;font-weight:700;border-bottom:1px solid #ccc;min-height:12px;padding-bottom:1px;}
-    table.sp{width:100%;border-collapse:collapse;font-size:9.5px;}table.sp th,table.sp td{border:1px solid #999;padding:2px 5px;}table.sp th{background:#e8e8e8;}
-    .sig-row-4{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px;margin-top:8px;}
-    .sig-box{border:1px solid #999;border-radius:3px;padding:5px;text-align:center;min-height:62px;}
-    .sig-line{border-top:1px solid #333;margin-top:36px;font-size:7.5px;color:#555;padding-top:2px;}
-    .void{background:#fee2e2;border:2px solid #f05252;padding:4px;font-weight:700;color:#dc2626;text-align:center;margin-bottom:4px;border-radius:3px;font-size:9px;}
-    @media print{body{padding:4px;}@page{size:A4;margin:6mm;}}
-  </style></head><body>
-    <div class="header">
-      <div>${logoHtml}<div class="co-name">BHAVI ELECTRONICS & AUTOMATION</div>
-        <div class="co-info">101, Shivalik-10, Opp. SBI Zonal Office, S.M. Road, Ambawadi, Ahmedabad-380015<br>079-26306293/94 | +91 9574004969</div></div>
-      <div class="js-right"><div class="js-title">SERVICE JOB SHEET</div>
-        <div style="font-size:9.5px;margin-top:2px;">Ticket: <b>${t.id}</b> &nbsp;|&nbsp; JS: <b>${t.job_sheet||'-'}</b>${t.phys_js?' | Phys: '+t.phys_js:''}</div>
-        <div style="font-size:9.5px;">Date: <b>${t.created_at?new Date(t.created_at).toLocaleDateString('en-IN'):'-'}</b></div>
-        ${t.se_call_id?`<div style="font-size:9.5px;">SE: <b>${t.se_call_id}</b></div>`:''}
-      </div>
-    </div>
-    ${isOOC?`<div class="void">⚠️ WARRANTY VOID — ${t.coverage_remark||''}</div>`:''}
-    <div class="section"><div class="sec-title">Customer</div><div class="sec-body row2">
-      <div>
-        <div class="field"><label>Name</label><div class="val">${t.cname||''}</div></div>
-        <div class="field"><label>Mobile</label><div class="val">${t.mobile||''}${t.alt_mobile?' / '+t.alt_mobile:''}</div></div>
-      </div>
-      <div>
-        <div class="field"><label>Address</label><div class="val">${t.address||''}${t.area?', '+t.area:''}</div></div>
-        <div class="field"><label>City / Pin</label><div class="val">${t.city||''} — ${t.pin||''}</div></div>
-      </div>
-    </div></div>
-    <div class="section"><div class="sec-title">Product</div><div class="sec-body row3">
-      <div class="field"><label>Model</label><div class="val">${t.model||''}</div></div>
-      <div class="field"><label>Serial</label><div class="val">${t.serial||''}</div></div>
-      <div class="field"><label>Brand</label><div class="val">${t.brand_name||''}</div></div>
-      <div class="field"><label>Call Type</label><div class="val">${t.call_type||''}</div></div>
-      <div class="field"><label>Service Type</label><div class="val">${t.service_type||''}</div></div>
-      <div class="field"><label>Coverage</label><div class="val" style="${isOOC?'color:#dc2626;':'color:#065f46;'}">${t.warranty_coverage||'NA'}</div></div>
-      <div class="field"><label>Condition</label><div class="val">${t.condition||''}</div></div>
-      <div class="field"><label>Accessories</label><div class="val">${t.accessories||''}</div></div>
-      <div class="field"><label>Re-Repair</label><div class="val">${t.rerepair||'No'}</div></div>
-    </div></div>
-    <div class="section"><div class="sec-title">Problem & Work Done</div><div class="sec-body">
-      <div class="row2">
-        <div class="field"><label>Problem</label><div class="val">${t.problem||''}</div></div>
-        <div class="field"><label>Fault Code</label><div class="val">${t.fault_code||''}</div></div>
-      </div>
-      ${t.description?`<div class="field"><label>Description</label><div class="val">${t.description}</div></div>`:''}
-      ${t.cause?`<div class="field"><label>Cause</label><div class="val">${t.cause}</div></div>`:''}
-      <div class="field" style="margin-top:3px;"><label>Action Taken</label><div class="val" style="min-height:22px;">${t.work_done||''}</div></div>
-    </div></div>
-    ${t.service_type==='On Site'?`<div class="section"><div class="sec-title">Visit Details</div><div class="sec-body row3">
-      <div class="field"><label>Date</label><div class="val">${t.visit_date||''}</div></div>
-      <div class="field"><label>Time In</label><div class="val">${t.visit_in||''}</div></div>
-      <div class="field"><label>Time Out</label><div class="val">${t.visit_out||''}</div></div>
-      <div class="field"><label>Meter Start</label><div class="val">${t.meter_start||''}</div></div>
-      <div class="field"><label>Meter End</label><div class="val">${t.meter_end||''}</div></div>
-      <div class="field"><label>Engineer</label><div class="val">${t.assigned_name||''}</div></div>
-    </div></div>`:`<div class="section"><div class="sec-title">Engineer</div><div class="sec-body row2"><div class="field"><label>Engineer</label><div class="val">${t.assigned_name||''}</div></div><div class="field"><label>Status</label><div class="val">${t.status||''}</div></div></div></div>`}
-    <div class="section"><div class="sec-title">Spares / Parts</div><div class="sec-body">
-      <table class="sp"><thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Unit Price</th><th>Amount</th></tr></thead>
-      <tbody>
-        ${sp.length?sp.filter(s=>!s.requested).map(s=>`<tr><td>${s.code||'-'}</td><td>${s.name}</td><td style="text-align:center;">${s.qty}</td><td style="text-align:right;">₹${s.price||0}</td><td style="text-align:right;">₹${((s.qty||0)*(s.price||0)).toFixed(2)}</td></tr>`).join(''):'<tr><td colspan="5" style="text-align:center;color:#999;padding:4px;">No spares used</td></tr>'}
-        ${isOOC||!isW?`<tr style="background:#f5f5f5;font-weight:700;"><td colspan="4" style="text-align:right;">Parts</td><td style="text-align:right;">₹${partsTotal.toFixed(2)}</td></tr>
-        <tr><td colspan="4" style="text-align:right;">Service Charges</td><td style="text-align:right;">₹${svc.toFixed(2)}</td></tr>
-        <tr><td colspan="4" style="text-align:right;">Other</td><td style="text-align:right;">₹${other.toFixed(2)}</td></tr>
-        <tr style="background:#e8e8e8;font-weight:700;font-size:11px;"><td colspan="4" style="text-align:right;">Grand Total</td><td style="text-align:right;">₹${grand.toFixed(2)}</td></tr>`:''}
-      </tbody></table>
-    </div></div>
-    ${(()=>{
-      const wct=(t.wc_type||'').toUpperCase();
-      const items=(wct==='ICP')?[
-        'At this time, only the service/inspection charges have been communicated.',
-        'Additional parts may be required after engineer diagnosis and will be estimated separately.',
-        'Repair carries a <b>7-day testing warranty</b> on the same problem and replaced parts.',
-        'If the repair estimate is rejected, a <b>Rs. 295 inspection charge is compulsory and payable</b>.'
-      ]:(wct==='CSP')?[
-        'At this time, only the service/inspection charges have been communicated.',
-        'Additional parts may be required after engineer diagnosis and will be estimated separately.',
-        'Repair carries a <b>7-day testing warranty</b> on the same problem and replaced parts.',
-        'If the repair estimate is rejected, <b>Rs. 413 inspection charges are payable</b> (waived if repair is completed).',
-        'If a higher estimate is declined, <b>Rs. 413</b> inspection charges are payable.'
-      ]:null;
-      if(!items)return '';
-      return `<div style="margin-top:5px;border:1.5px solid #374151;border-radius:3px;font-size:8.5px;color:#1f2937;overflow:hidden;">
-        <div style="background:#374151;color:#fff;padding:3px 10px;font-size:8.5px;font-weight:700;text-align:center;letter-spacing:0.5px;">★ ★ &nbsp; Terms &amp; Conditions (${wct}) &nbsp; ★ ★</div>
-        <div style="padding:5px 10px;line-height:1.7;">${items.map((txt,i)=>`<div style="display:flex;gap:5px;"><span style="min-width:14px;font-weight:700;">${i+1}.</span><span>${txt}</span></div>`).join('')}</div>
-      </div>`;
-    })()}
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:6px;margin-top:8px;">
-      <div class="sig-box">
-        <div style="font-weight:700;font-size:9px;margin-bottom:2px;">ENGINEER</div>
-        <div style="font-size:8px;color:#555;margin-bottom:1px;">${t.assigned_name||''}</div>
-        <div class="sig-line">Signature &amp; Date</div>
-      </div>
-      <div class="sig-box">
-        <div style="font-weight:700;font-size:9px;margin-bottom:2px;">CUSTOMER INWARD</div>
-        <div style="font-size:8px;color:#555;margin-bottom:1px;">Signature at time of product submission</div>
-        <div style="height:36px;"></div>
-        <div class="sig-line">Signature &amp; Date</div>
-      </div>
-      <div class="sig-box">
-        <div style="font-weight:700;font-size:9px;margin-bottom:2px;">CUSTOMER OUTWARD</div>
-        <div style="font-size:8px;color:#555;margin-bottom:1px;">Signature at time of product delivery</div>
-        ${t.customer_signature?`<img src="${t.customer_signature}" style="max-height:36px;margin-top:2px;">`:
-        '<div style="height:36px;"></div>'}
-        <div class="sig-line">I confirm satisfactory completion</div>
-      </div>
-      <div class="sig-box">
-        <div style="font-weight:700;font-size:9px;margin-bottom:2px;">RECEPTIONIST</div>
-        <div style="font-size:8px;color:#555;margin-bottom:1px;">${t.wc_name||'Reception'}</div>
-        <div class="sig-line">Signature &amp; Date</div>
-      </div>
-    </div>
-    <script>window.onload=()=>setTimeout(()=>window.print(),400);<\/script>
-  </body></html>`);win.document.close();
+  const E=function(v){return (typeof escHtml==='function')?escHtml(v==null?'':String(v)):String(v==null?'':v);};
+  const wct=(t.wc_type||'').toUpperCase();
+  const rejAmt=(wct==='ICP')?'295':'413';
+  const termsEN=(wct==='ICP')?[
+    'At this time, only the service/inspection charges have been communicated.',
+    'Additional parts may be required after engineer diagnosis and will be estimated separately.',
+    'Repair carries a <b>7-day testing warranty</b> on the same problem and replaced parts.',
+    'If the repair estimate is rejected, a <b>Rs. 295 inspection charge is compulsory and payable</b>.'
+  ]:(wct==='CSP')?[
+    'At this time, only the service/inspection charges have been communicated.',
+    'Additional parts may be required after engineer diagnosis and will be estimated separately.',
+    'Repair carries a <b>7-day testing warranty</b> on the same problem and replaced parts.',
+    'If a higher estimate is declined, <b>Rs. 413</b> inspection charges are payable.'
+  ]:null;
+  const termsGU=(wct==='ICP')?[
+    'હાલમાં ફક્ત સર્વિસ/ઇન્સ્પેક્શન ચાર્જ જણાવવામાં આવ્યો છે.',
+    'એન્જિનિયરની તપાસ પછી વધારાના પાર્ટ્સની જરૂર પડી શકે છે, જેનો અંદાજ અલગથી આપવામાં આવશે.',
+    'રિપેર કરેલ સમસ્યા અને બદલેલ પાર્ટ્સ પર <b>૭ દિવસની ટેસ્ટિંગ વોરંટી</b> મળશે.',
+    'રિપેર અંદાજ નામંજૂર કરવામાં આવે તો <b>રૂ. ૨૯૫ ઇન્સ્પેક્શન ચાર્જ ફરજિયાત ચૂકવવાનો</b> રહેશે.'
+  ]:(wct==='CSP')?[
+    'હાલમાં ફક્ત સર્વિસ/ઇન્સ્પેક્શન ચાર્જ જણાવવામાં આવ્યો છે.',
+    'એન્જિનિયરની તપાસ પછી વધારાના પાર્ટ્સની જરૂર પડી શકે છે, જેનો અંદાજ અલગથી આપવામાં આવશે.',
+    'રિપેર કરેલ સમસ્યા અને બદલેલ પાર્ટ્સ પર <b>૭ દિવસની ટેસ્ટિંગ વોરંટી</b> મળશે.',
+    'ઊંચો અંદાજ નામંજૂર કરવામાં આવે તો <b>રૂ. ૪૧૩</b> ઇન્સ્પેક્શન ચાર્જ ચૂકવવાનો રહેશે.'
+  ]:null;
+  if(termsEN){
+    termsEN.push('Once the customer is intimated by call that the repaired product is ready, it must be <b>collected within 15 days</b>.',
+      'After 15 days, the service centre accepts <b>no responsibility</b> for the product, including any breakage, scratches or loss.',
+      'This slip must be presented at the time of collection.');
+    termsGU.push('પ્રોડક્ટ રિપેર થઈ ગયાની ફોન દ્વારા જાણ કર્યા પછી <b>૧૫ દિવસમાં</b> પ્રોડક્ટ લઈ જવી ફરજિયાત છે.',
+      '૧૫ દિવસ પછી પ્રોડક્ટ તૂટી જાય, સ્ક્રેચ પડે કે ગુમ થાય તો તેની કોઈ પણ <b>જવાબદારી સર્વિસ સેન્ટરની રહેશે નહીં</b>.',
+      'પ્રોડક્ટ લેતી વખતે આ સ્લિપ બતાવવી ફરજિયાત છે.');
+  }
+  const logoImg=function(h){return logoData?`<img src="${logoData}" style="height:${h}mm;display:block;object-fit:contain;">`:`<div style="font-size:18px;font-weight:900;">Bhavi Electronics</div>`;};
+  const dateStr=t.created_at?new Date(t.created_at).toLocaleDateString('en-IN'):'-';
+  const descShort=(t.description||'').length>170?(t.description||'').slice(0,167)+'…':(t.description||'');
+  const sparesRows=sp.filter(s=>!s.requested).map(s=>`<tr><td>${E(s.code||'-')}</td><td>${E(s.name)}</td><td style="text-align:center;">${s.qty}</td><td style="text-align:right;">₹${s.price||0}</td><td style="text-align:right;">₹${((s.qty||0)*(s.price||0)).toFixed(2)}</td></tr>`).join('');
+  const css=`*{box-sizing:border-box;margin:0;padding:0;}
+@page{size:A4;margin:0}
+body{font-family:Arial,"Noto Sans Gujarati","Nirmala UI",Shruti,sans-serif;color:#000;font-size:10.5px;}
+.page{width:210mm;height:297mm;position:relative;overflow:hidden;page-break-after:always}
+.page:last-child{page-break-after:auto}
+.office{position:absolute;left:0;top:0;width:210mm;height:200mm;padding:7mm 8mm 0;display:flex;flex-direction:column}
+.slip{position:absolute;left:0;top:209mm;width:210mm;height:88mm;padding:4mm 8mm 0;border-top:1.5px dashed #555}
+.scissor{position:absolute;top:-7px;left:10mm;background:#fff;padding:0 6px;font-size:10px;color:#444}
+.hdr{display:flex;justify-content:space-between;border-bottom:2px solid #333;padding-bottom:5px;margin-bottom:6px}
+.co{font-size:14px;font-weight:900;margin-top:3px}.ci{font-size:8.5px;color:#333;line-height:1.4;margin-top:1px}
+.jr{text-align:right}.jt{font-size:13px;font-weight:800}.jr div{font-size:9.5px;margin-top:2px}
+.sec{border:1px solid #999;border-radius:3px;margin-bottom:5px}
+.st{background:#e8e8e8;padding:2px 8px;font-weight:700;font-size:9px;text-transform:uppercase}
+.sb{padding:4px 8px;display:grid;gap:4px 10px}.g4{grid-template-columns:1fr 1fr 1fr 1fr}.g2{grid-template-columns:1.1fr 1fr}.g2e{grid-template-columns:1fr 1fr}
+.f label{font-size:7.5px;color:#555;text-transform:uppercase;display:block}.f .v{font-size:10.5px;font-weight:700;border-bottom:1px solid #ccc;min-height:13px;padding-bottom:1px}
+.span2{grid-column:span 2}
+table{width:100%;border-collapse:collapse;font-size:9.5px}th,td{border:1px solid #999;padding:2px 5px}th{background:#e8e8e8}
+.sigs{margin-top:auto;margin-bottom:3mm;display:grid;grid-template-columns:1fr 1.25fr 1.25fr;gap:6px}
+.sig{border:1px solid #999;border-radius:3px;padding:4px 6px;height:27mm;text-align:center;position:relative}
+.sig b{font-size:9px;display:block}.sig small{font-size:7.5px;color:#555}
+.sig .ln{position:absolute;left:8px;right:8px;bottom:4px;border-top:1px solid #333;font-size:7.5px;color:#555;padding-top:2px}
+.sig img{max-height:14mm;max-width:90%;margin-top:2mm}
+.void{background:#eee;border:2px solid #000;padding:3px;font-weight:700;text-align:center;margin-bottom:4px;border-radius:3px;font-size:9px}
+.sp1{display:flex;justify-content:space-between;align-items:flex-end;margin-top:4px;border-bottom:1.5px solid #333;padding-bottom:3px}
+.sgrid{display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:4px 10px;margin-top:5px}
+.sslip{position:absolute;left:8mm;right:8mm;bottom:17mm;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.sslip .sig{height:16mm}
+.gu{font-size:8px;line-height:1.45;font-family:'Noto Sans Gujarati','Nirmala UI',Shruti,sans-serif}
+.back-top{position:absolute;left:8mm;right:8mm;top:7mm;height:192mm;border:1px dashed #bbb;border-radius:3px;padding:6px 8px;font-size:9px;color:#888}
+.back-top .ln{border-bottom:1px solid #ddd;height:9mm}
+.terms{position:absolute;left:0;top:209mm;width:210mm;height:88mm;padding:4mm 8mm 0;border-top:1.5px dashed #555}
+.terms .th{background:#374151;color:#fff;text-align:center;font-weight:700;font-size:9px;padding:2px;letter-spacing:.5px;border-radius:2px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:4px}
+.cols h4{font-size:8.5px;margin-bottom:2px;border-bottom:1px solid #999}
+.cols ol{padding-left:13px;font-size:7.8px;line-height:1.45;color:#111}.cols .gu ol{font-size:8.4px;line-height:1.55;font-family:'Noto Sans Gujarati','Nirmala UI',Shruti,sans-serif}.cols li{margin-bottom:1.5px}
+@media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}`;
+  const front=`<div class="page">
+ <div class="office">
+  <div class="hdr"><div>${logoImg(15)}<div class="co">BHAVI ELECTRONICS & AUTOMATION</div>
+   <div class="ci">101, Shivalik-10, Opp. SBI Zonal Office, S.M. Road, Ambawadi, Ahmedabad-380015<br>079-26306293/94 | +91 9574004969</div></div>
+   <div class="jr"><div class="jt">SERVICE JOB SHEET <span style="font-size:9px;font-weight:700;border:1px solid #333;padding:1px 5px;border-radius:3px;margin-left:4px">OFFICE COPY</span></div>
+    <div>Ticket: <b>${E(t.id)}</b></div><div>JS: <b>${E(t.job_sheet||'-')}</b>${t.phys_js?' | Phys: '+E(t.phys_js):''}</div><div>Date: <b>${dateStr}</b></div>${t.se_call_id?`<div>SE: <b>${E(t.se_call_id)}</b></div>`:''}</div></div>
+  ${isOOC?`<div class="void">⚠️ WARRANTY VOID — ${E(t.coverage_remark||'')}</div>`:''}
+  <div class="sec"><div class="st">Customer</div><div class="sb g2">
+   <div><div class="f"><label>Name</label><div class="v">${E(t.cname)}</div></div><div class="f" style="margin-top:4px"><label>Mobile</label><div class="v">${E(t.mobile)}${t.alt_mobile?' / '+E(t.alt_mobile):''}</div></div></div>
+   <div class="f"><label>Address</label><div class="v" style="font-size:9.5px;min-height:27px">${E(t.address)}${t.area?', '+E(t.area):''}${(t.city||t.pin)?', '+E(t.city||'')+' — '+E(t.pin||''):''}</div></div>
+  </div></div>
+  <div class="sec"><div class="st">Product</div><div class="sb g4">
+   <div class="f"><label>Model</label><div class="v">${E(t.model)}</div></div><div class="f"><label>Serial</label><div class="v">${E(t.serial)}</div></div>
+   <div class="f"><label>Brand</label><div class="v">${E(t.brand_name)}</div></div><div class="f"><label>Coverage</label><div class="v">${E(t.warranty_coverage||'NA')}</div></div>
+   <div class="f"><label>Call Type</label><div class="v">${E(t.call_type)}</div></div><div class="f"><label>Service Type</label><div class="v">${E(t.service_type)}</div></div>
+   <div class="f"><label>Condition</label><div class="v">${E(t.condition)}&nbsp;</div></div><div class="f"><label>Accessories</label><div class="v">${E(t.accessories)}&nbsp;</div></div>
+  </div></div>
+  <div class="sec"><div class="st">Problem &amp; Work Done</div><div class="sb g2e">
+   <div class="f"><label>Problem</label><div class="v">${E(t.problem)}&nbsp;</div></div><div class="f"><label>Fault Code</label><div class="v">${E(t.fault_code)}&nbsp;</div></div>
+   ${t.description?`<div class="f span2"><label>Description</label><div class="v">${E(t.description)}</div></div>`:''}
+   ${t.cause?`<div class="f span2"><label>Cause</label><div class="v">${E(t.cause)}</div></div>`:''}
+   <div class="f span2"><label>Action Taken</label><div class="v" style="min-height:26px">${E(t.work_done)}&nbsp;</div></div>
+  </div></div>
+  ${t.service_type==='On Site'?`<div class="sec"><div class="st">Visit Details</div><div class="sb g4">
+   <div class="f"><label>Date</label><div class="v">${E(t.visit_date)}&nbsp;</div></div><div class="f"><label>Time In</label><div class="v">${E(t.visit_in)}&nbsp;</div></div><div class="f"><label>Time Out</label><div class="v">${E(t.visit_out)}&nbsp;</div></div><div class="f"><label>Engineer</label><div class="v">${E(t.assigned_name)}&nbsp;</div></div>
+   <div class="f"><label>Meter Start</label><div class="v">${E(t.meter_start)}&nbsp;</div></div><div class="f"><label>Meter End</label><div class="v">${E(t.meter_end)}&nbsp;</div></div><div class="f"><label>Re-Repair</label><div class="v">${E(t.rerepair||'No')}</div></div>
+  </div></div>`:`<div class="sec"><div class="st">Engineer</div><div class="sb g4"><div class="f span2"><label>Engineer</label><div class="v">${E(t.assigned_name)}&nbsp;</div></div><div class="f"><label>Status</label><div class="v">${E(t.status)}&nbsp;</div></div><div class="f"><label>Re-Repair</label><div class="v">${E(t.rerepair||'No')}</div></div></div></div>`}
+  <div class="sec"><div class="st">Spares / Parts</div><div class="sb" style="display:block">
+   <table><thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Unit Price</th><th>Amount</th></tr></thead><tbody>
+   ${sparesRows||'<tr><td colspan="5" style="text-align:center;color:#888;height:12mm">No spares used</td></tr>'}
+   ${isOOC||!isW?`<tr style="background:#f5f5f5;font-weight:700;"><td colspan="4" style="text-align:right;">Parts</td><td style="text-align:right;">₹${partsTotal.toFixed(2)}</td></tr>
+   <tr><td colspan="4" style="text-align:right;">Service Charges</td><td style="text-align:right;">₹${svc.toFixed(2)}</td></tr>
+   <tr><td colspan="4" style="text-align:right;">Other</td><td style="text-align:right;">₹${other.toFixed(2)}</td></tr>
+   <tr style="background:#e8e8e8;font-weight:700;font-size:11px;"><td colspan="4" style="text-align:right;">Grand Total</td><td style="text-align:right;">₹${grand.toFixed(2)}</td></tr>`:''}
+   </tbody></table></div></div>
+  <div class="sigs">
+   <div class="sig"><b>ENGINEER</b><small>${E(t.assigned_name)}&nbsp;</small><div class="ln">Signature &amp; Date</div></div>
+   <div class="sig"><b>CUSTOMER SIGNATURE</b><small>Product submission / delivery</small>${t.customer_signature?`<img src="${t.customer_signature}">`:''}<div class="ln">Signature &amp; Date</div></div>
+   <div class="sig"><b>RECEPTION SIGNATURE</b><small>${E(t.wc_name||'Reception')}</small><div class="ln">Signature &amp; Date</div></div>
+  </div>
+ </div>
+ <div class="slip"><div class="scissor">✂ &nbsp;CUSTOMER COPY — cut here &amp; give to customer</div>
+  <div class="sp1"><div style="display:flex;gap:8px;align-items:center">${logoImg(13)}<div><div style="font-size:12px;font-weight:900">BHAVI ELECTRONICS &amp; AUTOMATION</div><div class="ci">Ambawadi, Ahmedabad-380015 | 079-26306293/94 | +91 9574004969</div></div></div>
+   <div style="text-align:right"><div style="font-size:9px;font-weight:700">CUSTOMER RECEIPT / SLIP</div><div style="font-size:9.5px">Date: <b>${dateStr}</b></div></div></div>
+  <div class="sgrid">
+   <div class="f"><label>Ticket ID</label><div class="v" style="font-size:21px;font-weight:900;letter-spacing:.5px;border-bottom:2.5px solid #000;padding-bottom:1px">${E(t.id)}</div></div>
+   <div class="f"><label>Job Sheet</label><div class="v">${E(t.job_sheet||'-')}</div></div>
+   <div class="f"><label>Service Type</label><div class="v">${E(t.service_type)}${t.call_type?' · '+E(t.call_type):''}</div></div>
+   <div class="f"><label>Customer</label><div class="v">${E(t.cname)}</div></div>
+   <div class="f"><label>Mobile</label><div class="v">${E(t.mobile)}</div></div>
+   <div class="f"><label>Brand</label><div class="v">${E(t.brand_name)}&nbsp;</div></div>
+   <div class="f"><label>Model</label><div class="v">${E(t.model)}</div></div>
+   <div class="f"><label>Serial</label><div class="v">${E(t.serial)}&nbsp;</div></div>
+   <div class="f"><label>Problem</label><div class="v" style="font-size:9px">${E(t.problem)}&nbsp;</div></div>
+   ${descShort?`<div class="f" style="grid-column:span 3"><label>Description</label><div class="v" style="font-size:9px">${E(descShort)}</div></div>`:''}
+  </div>
+  <div class="sslip"><div class="sig"><b>RECEIVED BY (RECEPTION)</b><div class="ln">Sign &amp; Date</div></div><div class="sig"><b>CUSTOMER SIGNATURE</b><div class="ln">Sign &amp; Date</div></div></div>
+  <div style="position:absolute;left:8mm;right:8mm;bottom:3mm;background:#fef9c3;border:1.5px solid #854d0e;border-radius:4px;padding:3px 8px;font-size:8.6px;line-height:1.4;text-align:center"><b>Kindly bring this slip when collecting your product.</b> We request you to collect your repaired product within <b>15 days</b> of our intimation call. Thank you for your cooperation. Terms &amp; Conditions are printed on the reverse.<br><span class="gu"><b>કૃપા કરીને પ્રોડક્ટ લેવા આવો ત્યારે આ સ્લિપ સાથે લાવશો.</b> રિપેર થયાની જાણ કર્યા પછી <b>૧૫ દિવસમાં</b> પ્રોડક્ટ લઈ જવા વિનંતી છે. સહકાર બદલ આભાર. શરતો પાછળ છાપેલી છે.</span></div>
+ </div>
+</div>`;
+  const back=termsEN?`<div class="page">
+ <div class="back-top"><b>Office notes (optional)</b><div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div><div class="ln"></div></div>
+ <div class="terms"><div class="th">★ ★ &nbsp; Terms &amp; Conditions (${wct}) / નિયમો અને શરતો &nbsp; ★ ★</div>
+  <div class="cols"><div><h4>ENGLISH</h4><ol>${termsEN.map(x=>'<li>'+x+'</li>').join('')}</ol></div>
+  <div class="gu"><h4>ગુજરાતી</h4><ol>${termsGU.map(x=>'<li>'+x+'</li>').join('')}</ol></div></div></div>
+</div>`:'';
+  win.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>JS-${E(t.id)}</title><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Gujarati:wght@400;600;700&display=swap"><style>${css}</style></head><body>${front}${back}
+    <script>window.onload=()=>{(document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(()=>setTimeout(()=>window.print(),500));};<\/script></body></html>`);win.document.close();
 }
 
 // ─── INWARD + OUTWARD JOB SHEETS (single A4 page) ────────────────────────────
