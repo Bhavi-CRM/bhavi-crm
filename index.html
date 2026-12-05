@@ -16370,28 +16370,40 @@ async function printJobSheet(){
   const win=window.open('','_blank','width=820,height=1000');
   const E=function(v){return (typeof escHtml==='function')?escHtml(v==null?'':String(v)):String(v==null?'':v);};
   const wct=(t.wc_type||'').toUpperCase();
-  const rejAmt=(wct==='ICP')?'295':'413';
+  // Minimum / inspection charge: same figure the call was booked with (auto-filled from the
+  // model's Carry-In / On-Site charge, or whatever the agent edited) — not a fixed amount.
+  const _mdl=(typeof allModels!=='undefined'&&allModels||[]).find(x=>(x.model_no||'').trim().toLowerCase()===(t.model||'').trim().toLowerCase());
+  const _mdlChg=_mdl?parseFloat(t.service_type==='On Site'?_mdl.onsite_charge:_mdl.carry_in_charge)||0:0;
+  const _svcNum=parseFloat(t.service_charges)||0;
+  const _closed=(typeof isTicketClosed==='function')&&isTicketClosed(t);
+  let minCharge=_closed?(_mdlChg||_svcNum):(_svcNum||_mdlChg);
+  if(!minCharge)minCharge=(wct==='ICP')?295:(wct==='CSP'?413:0);
+  const guNum=function(n){return String(n).replace(/\d/g,function(d){return '૦૧૨૩૪૫૬૭૮૯'[d];});};
+  const inWarranty=isW&&!isOOC;
+  // ICP: service charges vary, but the inspection charge is always fixed Rs. 295.
+  // CSP: inspection charge = the same charge the call was set with.
+  const inspAmt=(wct==='ICP')?295:minCharge;
   const termsEN=(wct==='ICP')?[
     'At this time, only the service/inspection charges have been communicated.',
     'Additional parts may be required after engineer diagnosis and will be estimated separately.',
     'Repair carries a <b>7-day testing warranty</b> on the same problem and replaced parts.',
-    'If the repair estimate is rejected, a <b>Rs. 295 inspection charge is compulsory and payable</b>.'
+    'If the repair estimate is rejected, a <b>Rs. '+inspAmt+' inspection charge is compulsory and payable</b>.'
   ]:(wct==='CSP')?[
     'At this time, only the service/inspection charges have been communicated.',
     'Additional parts may be required after engineer diagnosis and will be estimated separately.',
     'Repair carries a <b>7-day testing warranty</b> on the same problem and replaced parts.',
-    'If a higher estimate is declined, <b>Rs. 413</b> inspection charges are payable.'
+    'If a higher estimate is declined, <b>Rs. '+inspAmt+'</b> inspection charges are payable.'
   ]:null;
   const termsGU=(wct==='ICP')?[
     'હાલમાં ફક્ત સર્વિસ/ઇન્સ્પેક્શન ચાર્જ જણાવવામાં આવ્યો છે.',
     'એન્જિનિયરની તપાસ પછી વધારાના પાર્ટ્સની જરૂર પડી શકે છે, જેનો અંદાજ અલગથી આપવામાં આવશે.',
     'રિપેર કરેલ સમસ્યા અને બદલેલ પાર્ટ્સ પર <b>૭ દિવસની ટેસ્ટિંગ વોરંટી</b> મળશે.',
-    'રિપેર અંદાજ નામંજૂર કરવામાં આવે તો <b>રૂ. ૨૯૫ ઇન્સ્પેક્શન ચાર્જ ફરજિયાત ચૂકવવાનો</b> રહેશે.'
+    'રિપેર અંદાજ નામંજૂર કરવામાં આવે તો <b>રૂ. '+guNum(inspAmt)+' ઇન્સ્પેક્શન ચાર્જ ફરજિયાત ચૂકવવાનો</b> રહેશે.'
   ]:(wct==='CSP')?[
     'હાલમાં ફક્ત સર્વિસ/ઇન્સ્પેક્શન ચાર્જ જણાવવામાં આવ્યો છે.',
     'એન્જિનિયરની તપાસ પછી વધારાના પાર્ટ્સની જરૂર પડી શકે છે, જેનો અંદાજ અલગથી આપવામાં આવશે.',
     'રિપેર કરેલ સમસ્યા અને બદલેલ પાર્ટ્સ પર <b>૭ દિવસની ટેસ્ટિંગ વોરંટી</b> મળશે.',
-    'ઊંચો અંદાજ નામંજૂર કરવામાં આવે તો <b>રૂ. ૪૧૩</b> ઇન્સ્પેક્શન ચાર્જ ચૂકવવાનો રહેશે.'
+    'ઊંચો અંદાજ નામંજૂર કરવામાં આવે તો <b>રૂ. '+guNum(inspAmt)+'</b> ઇન્સ્પેક્શન ચાર્જ ચૂકવવાનો રહેશે.'
   ]:null;
   if(termsEN){
     termsEN.push('We kindly request you to collect your repaired product within <b>15 days</b> of our intimation call. After this period, we regret that the service centre will not be able to accept responsibility for your product.',
@@ -16409,35 +16421,36 @@ body{font-family:Arial,"Noto Sans Gujarati","Nirmala UI",Shruti,sans-serif;color
 .page{width:210mm;height:297mm;position:relative;overflow:hidden;page-break-after:always}
 .page:last-child{page-break-after:auto}
 .office{position:absolute;left:0;top:0;width:210mm;height:200mm;padding:7mm 8mm 0;display:flex;flex-direction:column}
-.slip{position:absolute;left:0;top:209mm;width:210mm;height:88mm;padding:4mm 8mm 0;border-top:1.5px dashed #555}
-.scissor{position:absolute;top:-7px;left:10mm;background:#fff;padding:0 6px;font-size:10px;color:#444}
+.slip{position:absolute;left:0;top:209mm;width:210mm;height:88mm;padding:4mm 8mm 0;border-top:1.5px dashed #000}
+.scissor{position:absolute;top:-7px;left:10mm;background:#fff;padding:0 6px;font-size:10px;color:#000}
 .hdr{display:flex;justify-content:space-between;border-bottom:2px solid #333;padding-bottom:5px;margin-bottom:6px}
-.co{font-size:14px;font-weight:900;margin-top:3px}.ci{font-size:8.5px;color:#333;line-height:1.4;margin-top:1px}
+.co{font-size:14px;font-weight:900;margin-top:3px}.ci{font-size:8.5px;color:#000;line-height:1.4;margin-top:1px}
 .jr{text-align:right}.jt{font-size:13px;font-weight:800}.jr div{font-size:9.5px;margin-top:2px}
-.sec{border:1px solid #999;border-radius:3px;margin-bottom:5px}
+.sec{border:1px solid #333;border-radius:3px;margin-bottom:5px}
 .st{background:#e8e8e8;padding:2px 8px;font-weight:700;font-size:9px;text-transform:uppercase}
 .sb{padding:4px 8px;display:grid;gap:4px 10px}.g4{grid-template-columns:1fr 1fr 1fr 1fr}.g2{grid-template-columns:1.1fr 1fr}.g2e{grid-template-columns:1fr 1fr}
-.f label{font-size:7.5px;color:#555;text-transform:uppercase;display:block}.f .v{font-size:10.5px;font-weight:700;border-bottom:1px solid #ccc;min-height:13px;padding-bottom:1px}
+.f label{font-size:8px;font-weight:600;color:#000;text-transform:uppercase;display:block}.f .v{font-size:10.5px;font-weight:700;border-bottom:1px solid #444;min-height:13px;padding-bottom:1px}
 .span2{grid-column:span 2}
-table{width:100%;border-collapse:collapse;font-size:9.5px}th,td{border:1px solid #999;padding:2px 5px}th{background:#e8e8e8}
+table{width:100%;border-collapse:collapse;font-size:9.5px}th,td{border:1px solid #333;padding:2px 5px}th{background:#e8e8e8;color:#000}
 .sigs{margin-top:auto;margin-bottom:3mm;display:grid;grid-template-columns:1fr 1.25fr 1.25fr;gap:6px}
-.sig{border:1px solid #999;border-radius:3px;padding:4px 6px;height:27mm;text-align:center;position:relative}
-.sig b{font-size:9px;display:block}.sig small{font-size:7.5px;color:#555}
-.sig .ln{position:absolute;left:8px;right:8px;bottom:4px;border-top:1px solid #333;font-size:7.5px;color:#555;padding-top:2px}
+.sig{border:1px solid #333;border-radius:3px;padding:4px 6px;height:27mm;text-align:center;position:relative}
+.sig b{font-size:9px;display:block}.sig small{font-size:7.5px;color:#000}
+.sig .ln{position:absolute;left:8px;right:8px;bottom:4px;border-top:1px solid #333;font-size:7.5px;color:#000;padding-top:2px}
 .sig img{max-height:14mm;max-width:90%;margin-top:2mm}
 .void{background:#eee;border:2px solid #000;padding:3px;font-weight:700;text-align:center;margin-bottom:4px;border-radius:3px;font-size:9px}
 .sp1{display:flex;justify-content:space-between;align-items:flex-end;margin-top:4px;border-bottom:1.5px solid #333;padding-bottom:3px}
 .sgrid{display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:4px 10px;margin-top:5px}
+.chg{margin-top:4px;border:1.5px solid #000;border-radius:3px;padding:2px 8px;font-size:10px;text-align:center}
 .sslip{position:absolute;left:8mm;right:8mm;bottom:17mm;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .sslip .sig{height:16mm}
 .gu{font-size:8px;line-height:1.45;font-family:'Noto Sans Gujarati','Nirmala UI',Shruti,sans-serif}
-.back-top{position:absolute;left:8mm;right:8mm;top:7mm;height:192mm;border:1px dashed #bbb;border-radius:3px;padding:6px 8px;font-size:9px;color:#888}
-.back-top .ln{border-bottom:1px solid #ddd;height:9mm}
-.terms{position:absolute;left:0;top:209mm;width:210mm;height:88mm;padding:4mm 8mm 0;border-top:1.5px dashed #555}
+.back-top{position:absolute;left:8mm;right:8mm;top:7mm;height:192mm;border:1px dashed #555;border-radius:3px;padding:6px 8px;font-size:9px;color:#000}
+.back-top .ln{border-bottom:1px solid #666;height:9mm}
+.terms{position:absolute;left:0;top:209mm;width:210mm;height:88mm;padding:4mm 8mm 0;border-top:1.5px dashed #000}
 .terms .th{background:#374151;color:#fff;text-align:center;font-weight:700;font-size:9px;padding:2px;letter-spacing:.5px;border-radius:2px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:4px}
-.cols h4{font-size:8.5px;margin-bottom:2px;border-bottom:1px solid #999}
-.cols ol{padding-left:13px;font-size:7.8px;line-height:1.45;color:#111}.cols .gu ol{font-size:8.4px;line-height:1.55;font-family:'Noto Sans Gujarati','Nirmala UI',Shruti,sans-serif}.cols li{margin-bottom:1.5px}
+.cols h4{font-size:8.5px;margin-bottom:2px;border-bottom:1px solid #000}
+.cols ol{padding-left:13px;font-size:7.8px;line-height:1.45;color:#000}.cols .gu ol{font-size:8.4px;line-height:1.55;font-family:'Noto Sans Gujarati','Nirmala UI',Shruti,sans-serif}.cols li{margin-bottom:1.5px}
 @media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}`;
   const front=`<div class="page">
  <div class="office">
@@ -16468,7 +16481,7 @@ table{width:100%;border-collapse:collapse;font-size:9.5px}th,td{border:1px solid
   </div></div>`:`<div class="sec"><div class="st">Engineer</div><div class="sb g4"><div class="f span2"><label>Engineer</label><div class="v">${E(t.assigned_name)}&nbsp;</div></div><div class="f"><label>Status</label><div class="v">${E(t.status)}&nbsp;</div></div><div class="f"><label>Re-Repair</label><div class="v">${E(t.rerepair||'No')}</div></div></div></div>`}
   <div class="sec"><div class="st">Spares / Parts</div><div class="sb" style="display:block">
    <table><thead><tr><th>Code</th><th>Description</th><th>Qty</th><th>Unit Price</th><th>Amount</th></tr></thead><tbody>
-   ${sparesRows||'<tr><td colspan="5" style="text-align:center;color:#888;height:12mm">No spares used</td></tr>'}
+   ${sparesRows||'<tr><td colspan="5" style="text-align:center;color:#000;height:12mm">No spares used</td></tr>'}
    ${isOOC||!isW?`<tr style="background:#f5f5f5;font-weight:700;"><td colspan="4" style="text-align:right;">Parts</td><td style="text-align:right;">₹${partsTotal.toFixed(2)}</td></tr>
    <tr><td colspan="4" style="text-align:right;">Service Charges</td><td style="text-align:right;">₹${svc.toFixed(2)}</td></tr>
    <tr><td colspan="4" style="text-align:right;">Other</td><td style="text-align:right;">₹${other.toFixed(2)}</td></tr>
@@ -16495,8 +16508,9 @@ table{width:100%;border-collapse:collapse;font-size:9.5px}th,td{border:1px solid
    <div class="f"><label>Problem</label><div class="v" style="font-size:9px">${E(t.problem)}&nbsp;</div></div>
    ${descShort?`<div class="f" style="grid-column:span 3"><label>Description</label><div class="v" style="font-size:9px">${E(descShort)}</div></div>`:''}
   </div>
+  <div class="chg">${inWarranty?'<b>UNDER WARRANTY</b> — no service charges / વોરંટી હેઠળ કોઈ ચાર્જ નહીં':`<b>MINIMUM CHARGES: Rs. ${minCharge}</b> <span class="gu">(ઓછામાં ઓછો ચાર્જ)</span>${(partsTotal>0||other>0)?` &nbsp;|&nbsp; Parts: ₹${partsTotal.toFixed(0)} &nbsp;|&nbsp; Other: ₹${other.toFixed(0)} &nbsp;|&nbsp; <b>Total: ₹${grand.toFixed(0)}</b>`:''}`}</div>
   <div class="sslip"><div class="sig"><b>RECEIVED BY (RECEPTION)</b><div class="ln">Sign &amp; Date</div></div><div class="sig"><b>CUSTOMER SIGNATURE</b><div class="ln">Sign &amp; Date</div></div></div>
-  <div style="position:absolute;left:8mm;right:8mm;bottom:3mm;background:#fef9c3;border:1.5px solid #854d0e;border-radius:4px;padding:3px 8px;font-size:8.6px;line-height:1.4;text-align:center"><b>Kindly bring this slip when collecting your product.</b> We request you to collect your repaired product within <b>15 days</b> of our intimation call. Thank you for your cooperation. Terms &amp; Conditions are printed on the reverse.<br><span class="gu"><b>કૃપા કરીને પ્રોડક્ટ લેવા આવો ત્યારે આ સ્લિપ સાથે લાવશો.</b> રિપેર થયાની જાણ કર્યા પછી <b>૧૫ દિવસમાં</b> પ્રોડક્ટ લઈ જવા વિનંતી છે. સહકાર બદલ આભાર. શરતો પાછળ છાપેલી છે.</span></div>
+  <div style="position:absolute;left:8mm;right:8mm;bottom:3mm;background:#fef9c3;border:1.5px solid #000;border-radius:4px;padding:3px 8px;font-size:8.6px;line-height:1.4;text-align:center"><b>Kindly bring this slip when collecting your product.</b> We request you to collect your repaired product within <b>15 days</b> of our intimation call. Thank you for your cooperation. Terms &amp; Conditions are printed on the reverse.<br><span class="gu"><b>કૃપા કરીને પ્રોડક્ટ લેવા આવો ત્યારે આ સ્લિપ સાથે લાવશો.</b> રિપેર થયાની જાણ કર્યા પછી <b>૧૫ દિવસમાં</b> પ્રોડક્ટ લઈ જવા વિનંતી છે. સહકાર બદલ આભાર. શરતો પાછળ છાપેલી છે.</span></div>
  </div>
 </div>`;
   const back=termsEN?`<div class="page">
