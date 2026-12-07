@@ -1243,7 +1243,23 @@ async function sb(t,m='GET',b=null,q=''){
   if(m==='GET'){h['Range-Unit']='items';h['Range']='0-9999';}
   const o={method:m,headers:h};if(b)o.body=JSON.stringify(b);
   const r=await fetch(url,o);if(!r.ok){const e=await r.text();throw new Error(e);}
-  const tx=await r.text();return tx?JSON.parse(tx):[];
+  const tx=await r.text();const first=tx?JSON.parse(tx):[];
+  // Supabase silently caps every response at its max-rows (1000) no matter what Range we ask for,
+  // so any list longer than that (e.g. an engineer with >1000 calls) used to stop at exactly 1000.
+  // If a GET (without an explicit limit=) comes back with 1000+ rows, keep fetching the next pages.
+  if(m==='GET'&&Array.isArray(first)&&first.length>=1000&&!/[?&]limit=/.test(q||'')){
+    let all=first,offset=first.length;
+    for(let guard=0;guard<500;guard++){
+      const h2=Object.assign({},h,{'Range':offset+'-'+(offset+9999)});
+      const r2=await fetch(url,{method:'GET',headers:h2});
+      if(!r2.ok)break;
+      const t2=await r2.text();const batch=t2?JSON.parse(t2):[];
+      if(!Array.isArray(batch)||!batch.length)break;
+      all=all.concat(batch);offset+=batch.length;
+    }
+    return all;
+  }
+  return first;
 }
 
 // Paginated fetch — bypasses 1000-row server limit by fetching in batches.
