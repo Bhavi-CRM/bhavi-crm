@@ -3023,6 +3023,7 @@ function setupNav(){
     // actions) as if they were a CSP Manager. Now defaults false on every
     // login; only the Engineer branch below can turn it back on.
     window._isCspMgr=false;
+    window._dashViewEng=null; // dashboard view selector resets for every login
     window._isPartsAcct=false;
     window._isEditApprover=false;
 
@@ -4417,6 +4418,20 @@ async function renderDashboard(){
   pc.innerHTML='<div class="loading">Loading...</div>';
   try{
     let q=currentUser.role==='engineer'?`?assigned_to=eq.${currentUser.eng_id}&order=created_at.desc`:'?order=created_at.desc';
+    // View selector: Admin (default = All) and CSP managers ENG001/ENG002 (default = Self) can switch the
+    // dashboard between All calls, their own calls, or any single engineer's calls.
+    const _dvAdmin=currentUser.role==='admin'&&currentUser.role_type!=='work_controller';
+    const _dvEligible=_dvAdmin||!!window._isCspMgr;
+    const _dv=_dvEligible?(window._dashViewEng||(_dvAdmin?'all':'self')):null; // 'all' | 'self' | <engineer id>
+    if(_dvEligible){
+      if(_dv==='all')q='?order=created_at.desc';
+      else if(_dv==='self')q=`?assigned_to=eq.${currentUser.eng_id||currentUser.user_id}&order=created_at.desc`;
+      else q=`?assigned_to=eq.${encodeURIComponent(_dv)}&order=created_at.desc`;
+    }
+    const _dvOther=_dvEligible&&_dv!=='all'&&_dv!=='self';              // looking at one specific engineer
+    const _layoutAdmin=_dvEligible?(_dv==='all'):(currentUser.role==='admin'||currentUser.role_type==='work_controller'||currentUser.role_type==='admin');
+    const _layoutEng=_dvEligible?(_dv!=='all'):(currentUser.role==='engineer');
+    const _showPunch=_dvEligible?(_dv==='self'&&currentUser.role==='engineer'):(currentUser.role==='engineer'||currentUser.role==='work_controller'||currentUser.role_type==='work_controller');
     if(currentUser.role_type==='work_controller'&&!window._isAcct&&!window._isFullWC){const wcName=(currentUser.name||'').toUpperCase();let wcType='ICP';if(wcName.includes('CSP')||(currentUser.user_id||'').toUpperCase().includes('CSP'))wcType='CSP';if(wcType==='ICP'){q='?or=(wc_type.eq.ICP,wc_type.is.null)&order=created_at.desc';}else{q='?wc_type=eq.'+wcType+'&order=created_at.desc';}}
     // WC001 (ICP WC, full cross-type visibility): all ICP calls, but CSP only
     // its Carry In calls — CSP On Site volume is high and not this WC's
@@ -4454,7 +4469,7 @@ async function renderDashboard(){
 
     // Premium dashboard charts
     let chartHtml='';
-    if(currentUser.role==='admin'||currentUser.role_type==='work_controller'||currentUser.role_type==='admin'){
+    if(_layoutAdmin){
       // Engineer-wise = calls the engineer actually CLOSED in the period, counted by his
       // completion date — exactly the same rule as Engineer Daily Report's "Total Closed",
       // so both pages always show the same number.
@@ -4585,19 +4600,19 @@ async function renderDashboard(){
 
     // Engineer dashboard with vertical chart
     let engChartHtml='';
-    if(currentUser.role==='engineer'){
+    if(_layoutEng){
       const myTickets=dashTix;
       const daily={};myTickets.forEach(t=>{if(!t.created_at)return;const d=new Date(t.created_at).toLocaleDateString('en-IN',{day:'2-digit',month:'short'});if(!daily[d])daily[d]=0;daily[d]++;});
       const last7=Object.entries(daily).slice(-7);const maxD=Math.max(...last7.map(([,v])=>v),1);
       const _dClrs=['#bfdbfe','#93c5fd','#60a5fa','#3b82f6','#2563eb','#1d4ed8','#1e40af'];
-      engChartHtml=`<div class="card" style="margin-bottom:14px;"><div style="font-weight:700;font-size:14px;margin-bottom:10px;">📊 My Daily Calls (Last 7 days)</div>
+      engChartHtml=`<div class="card" style="margin-bottom:14px;"><div style="font-weight:700;font-size:14px;margin-bottom:10px;">📊 ${_dvOther?'Daily Calls':'My Daily Calls'} (Last 7 days)</div>
         <div class="vchart-wrap" style="height:110px;">${last7.map(([d,v],i)=>{const pct=maxD>0?Math.max(v>0?8:0,Math.round(v/maxD*100)):0;return '<div class="vchart-col"><div class="vchart-val">'+v+'</div><div class="vchart-bar-area"><div class="vchart-bar" style="height:'+pct+'%;background:'+_dClrs[i%_dClrs.length]+';"></div></div><div class="vchart-lbl" title="'+d+'">'+d+'</div></div>';}).join('')}</div>
       </div>`;
     }
 
     // Punch In/Out bar for engineers AND work controllers
     let punchHtml='';
-    if(currentUser.role==='engineer'||currentUser.role==='work_controller'||currentUser.role_type==='work_controller'){
+    if(_showPunch){
       // Check Supabase for today's punch status (cross-device sync)
       const today=new Date().toLocaleDateString('en-CA');
       let ps=JSON.parse(localStorage.getItem(`punch_${currentUser.user_id}`)||'null');
@@ -4620,8 +4635,24 @@ async function renderDashboard(){
       }
     }
 
+    // Engineer view selector (Admin + ENG001/ENG002)
+    let _dvBar='';
+    if(_dvEligible){
+      const _myId=currentUser.eng_id||currentUser.user_id;
+      const _engOpts=(allEngineers||[]).filter(e=>e&&(e.eng_id||e.user_id)).map(e=>{const id=e.eng_id||e.user_id;return `<option value="${id}" ${_dv===id?'selected':''}>👷 ${(e.name||id).replace(/</g,'&lt;')}${id===_myId?' (me)':''}</option>`;}).join('');
+      _dvBar=`<div style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px;margin-bottom:10px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;">
+        <span style="font-size:12px;font-weight:700;color:var(--text-muted);">👁 View:</span>
+        <select onchange="setDashView(this.value)" style="padding:6px 10px;font-size:13px;font-weight:600;border:1.5px solid #2563eb;border-radius:8px;background:var(--bg);color:var(--text);min-width:200px;">
+          ${_dvAdmin?'':`<option value="self" ${_dv==='self'?'selected':''}>👤 My Dashboard</option>`}
+          <option value="all" ${_dv==='all'?'selected':''}>🌐 All Calls (Admin view)</option>
+          <optgroup label="Engineer-wise">${_engOpts}</optgroup>
+        </select>
+        <span style="font-size:11px;color:var(--text-muted);">${_dv==='all'?'Showing all engineers':(_dv==='self'?'Showing only your calls':'Showing one engineer\'s calls')}</span>
+      </div>`;
+    }
     document.getElementById('page-content').innerHTML=`
       ${punchHtml}
+      ${_dvBar}
       <!-- Dashboard Period Filter Bar -->
       <div style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px;margin-bottom:14px;display:flex;align-items:center;flex-wrap:wrap;gap:8px;">
         <span style="font-size:12px;font-weight:700;color:var(--text-muted);margin-right:4px;">Period:</span>
@@ -4692,6 +4723,10 @@ async function renderDashboard(){
 }
 
 // Dashboard period filter helpers
+function setDashView(v){
+  window._dashViewEng=v||null;
+  renderDashboard();
+}
 function setDashPeriod(p){
   window._dashPeriod=p;
   if(p!=='custom'){window._dashFromDate=null;window._dashToDate=null;}
