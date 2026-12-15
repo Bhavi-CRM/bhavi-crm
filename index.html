@@ -6167,14 +6167,14 @@ async function renderMyCalls(){
     const _ageOf=t=>t.created_at?Math.max(0,Math.floor((Date.now()-new Date(t.created_at).getTime())/86400000)):0;
     const _ageKey=d=>d<=1?'0-1':d<=3?'2-3':d<=7?'4-7':'8+';
     window._myAgeKey=_ageKey;window._myAgeOf=_ageOf;
-    const _ageB=[['0-1','0-1 din'],['2-3','2-3 din'],['4-7','4-7 din'],['8+','8+ din']].map(([k,l])=>({k,l,n:_workT.filter(t=>_ageKey(_ageOf(t))===k).length}));
+    const _ageB=[['0-1','0-1 days'],['2-3','2-3 days'],['4-7','4-7 days'],['8+','8+ days']].map(([k,l])=>({k,l,n:_workT.filter(t=>_ageKey(_ageOf(t))===k).length}));
     const _flagsOf=t=>{const f=[];
       if(['Pending Parts','Pending Engineer Stock','Pending Spare'].includes(t.status))f.push('part');
       if(t.status==='Pending Customer Approval')f.push('approval');
       if(t.status==='Assigned'&&t.updated_at&&(Date.now()-new Date(t.updated_at).getTime())>=86400000)f.push('notstarted');
       return f;};
     window._myFlagsOf=_flagsOf;
-    const _actB=[['part','⏸️ Part pending'],['approval','⏳ Customer approval pending'],['notstarted','▶️ Assign thayu pan start nathi karyu (1+ din)']].map(([k,l])=>({k,l,n:_workT.filter(t=>_flagsOf(t).includes(k)).length}));
+    const _actB=[['part','⏸️ Part pending'],['approval','⏳ Customer approval pending'],['notstarted','▶️ Assigned, not started (1+ day)']].map(([k,l])=>({k,l,n:_workT.filter(t=>_flagsOf(t).includes(k)).length}));
     window._myCallsChipSel=null;
     document.getElementById('page-content').innerHTML=`
       ${punchHtml}
@@ -6188,11 +6188,11 @@ async function renderMyCalls(){
       </div>
 
       ${_workT.length?`<div class="card" style="margin-bottom:14px;">
-        <h3 style="font-weight:700;margin-bottom:8px;font-size:14px;">📅 Mara Pending Calls — Ageing <span style="font-weight:400;font-size:11px;color:var(--text-muted);">(click karo to e calls j dekhase)</span></h3>
+        <h3 style="font-weight:700;margin-bottom:8px;font-size:14px;">📅 My Pending Calls — Ageing <span style="font-weight:400;font-size:11px;color:var(--text-muted);">(click a box to filter the list)</span></h3>
         <div id="my-age-chips" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">${_ageB.map(b=>`<button type="button" data-chip="age:${b.k}" onclick="myCallsChip('age:${b.k}')" style="border:1.5px solid ${b.n&&b.k==='8+'?'#dc2626':'var(--border)'};background:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-size:13px;min-width:90px;text-align:center;"><div style="font-size:20px;font-weight:800;color:${b.n&&b.k==='8+'?'#dc2626':'inherit'};">${b.n}</div><div style="font-size:11px;color:var(--text-muted);">${b.l}</div></button>`).join('')}</div>
-        <h3 style="font-weight:700;margin-bottom:8px;font-size:14px;">⚡ Mare Shu Karvanu Baki Chhe</h3>
+        <h3 style="font-weight:700;margin-bottom:8px;font-size:14px;">⚡ Action Required</h3>
         <div id="my-act-chips" style="display:flex;gap:8px;flex-wrap:wrap;">${_actB.map(b=>`<button type="button" data-chip="flag:${b.k}" onclick="myCallsChip('flag:${b.k}')" style="border:1.5px solid ${b.n?'#f59e0b':'var(--border)'};background:${b.n?'#fffbeb':'#fff'};border-radius:10px;padding:8px 14px;cursor:pointer;font-size:13px;text-align:center;"><div style="font-size:20px;font-weight:800;">${b.n}</div><div style="font-size:11px;color:var(--text-muted);">${b.l}</div></button>`).join('')}</div>
-        <div id="my-chip-clear" style="display:none;margin-top:10px;"><button type="button" class="btn btn-outline btn-sm" onclick="myCallsChip(null)">✕ Filter hatavo</button></div>
+        <div id="my-chip-clear" style="display:none;margin-top:10px;"><button type="button" class="btn btn-outline btn-sm" onclick="myCallsChip(null)">✕ Clear filter</button></div>
       </div>`:''}
       <div id="my-target-card"></div>
       <div class="card"><div class="section-header"><h2>My Calls</h2><div style="display:flex;gap:8px;"><button class="btn btn-outline btn-sm" onclick="openPastReports()">🕐 Past Reports</button><button class="btn btn-outline btn-sm" onclick="openDailyReport()">📋 Daily Report</button><button class="btn btn-primary btn-sm" onclick="openEngNewCall()">➕ New Call</button></div></div>
@@ -11304,8 +11304,55 @@ async function applyBulkSale(){
 // trust whatever eng_stock says, so a bad balance there will look
 // "correct" to both until the underlying number itself is fixed.
 const AUTO_PROMOTE_PENDING_PARTS=true;
+// Reverse of the promotion below. When stock arrives, every waiting call is promoted to
+// "Pending Repair". If one of those calls then consumes the part and stock drops back to
+// zero, the other calls that were auto-promoted no longer really have their part — they
+// must go back to "Pending Parts" (FIFO: oldest call keeps the stock, the rest revert).
+// Only touches calls that the SYSTEM promoted ("Parts Available — Auto Status Update"), so
+// anything a person moved manually (e.g. a Canon-supplied part) is never reverted.
+var _revertingPending=false;
+async function autoRevertPendingRepair(){
+  if(_revertingPending)return;
+  _revertingPending=true;
+  try{
+    const tix=await sb('tickets','GET',null,"?status=in.(Pending Repair Carry In,Pending Repair On Site,Pending Engineer Stock)&order=created_at.asc");
+    const compLeft={},bagLeft={};
+    for(const t of (tix||[])){
+      const spares=(t.spares||[]).filter(x=>x.code&&!x.stock_deducted);
+      if(!spares.length)continue;
+      let tl=t.timeline;if(typeof tl==='string'){try{tl=JSON.parse(tl);}catch(e){tl=[];}}if(!Array.isArray(tl))tl=[];
+      const autoPromoted=tl.some(x=>x&&x.action==='Parts Available — Auto Status Update');
+      let missing=[],needEngStock=false;
+      const useComp=[],useBag=[];
+      for(const sp of spares){
+        const code=(sp.code||'').toUpperCase(),q=sp.qty||1;
+        if(compLeft[code]===undefined)compLeft[code]=await getCompanyQtyByCode(sp.code);
+        if(t.service_type==='On Site'&&t.assigned_name){
+          const bk=t.assigned_name+'|'+code;
+          if(bagLeft[bk]===undefined)bagLeft[bk]=await getBagQtyByCode(t.assigned_name,sp.code);
+          if(bagLeft[bk]>=q){useBag.push([bk,q]);continue;}
+          if(compLeft[code]>=q){needEngStock=true;useComp.push([code,q]);continue;}
+          missing.push(sp.code);
+        }else{
+          if(compLeft[code]>=q){useComp.push([code,q]);continue;}
+          missing.push(sp.code);
+        }
+      }
+      if(!missing.length){
+        // still covered — it keeps its place in the queue, so later (younger) calls see reduced stock
+        useBag.forEach(([k,q])=>{bagLeft[k]-=q;});useComp.forEach(([k,q])=>{compLeft[k]-=q;});
+        continue;
+      }
+      if(!autoPromoted)continue; // never touch a manually-moved call
+      const tlN=[...tl,{action:'Auto → Pending Parts',by:'System',at:new Date().toISOString(),note:'Part stock used by another call — waiting for stock again: '+missing.join(', ')}];
+      await sb('tickets','PATCH',{status:'Pending Parts',timeline:tlN,updated_at:new Date().toISOString()},`?id=eq.${t.id}`).catch(()=>{});
+    }
+  }catch(e){console.log('autoRevertPendingRepair:',e);}
+  finally{_revertingPending=false;}
+}
 async function checkPendingPartsAuto(){
   if(!AUTO_PROMOTE_PENDING_PARTS)return;
+  await autoRevertPendingRepair();
   try{
     // Oldest ticket first — when freshly-arrived stock isn't enough for
     // every waiting call, the one that's been waiting longest gets it,
@@ -14499,6 +14546,8 @@ async function _deductTicketPartsInner(id){
   const updatedSpares=(freshT?.spares||[]).map(s=>actuallyDeducted.has(s)?{...s,stock_deducted:true}:s);
   await sb('tickets','PATCH',{spares:updatedSpares},`?id=eq.${id}`).catch(()=>{});
   freshT.spares=updatedSpares;
+  // stock just went down — let other waiting/ready calls re-check against the new stock
+  setTimeout(function(){try{checkPendingPartsAuto();}catch(e){}},800);
   if(notFound.length){
     // Surface this loudly instead of letting it vanish — a part_code on the
     // ticket that doesn't exist in Inventory needs a human to fix either
