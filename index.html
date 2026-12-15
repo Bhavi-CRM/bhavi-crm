@@ -4459,7 +4459,7 @@ async function renderDashboard(){
     // Active = not done & not cancelled; Unassigned = active with no engineer.
     const active=dashTix.filter(isTicketActive).length;
     const closed=dashTix.filter(isTicketClosed).length;
-    const unalloc=dashTix.filter(t=>isTicketActive(t)&&(!t.assigned_to||t.assigned_to==='')).length;
+    const unalloc=dashTix.filter(t=>isTicketActive(t)&&t.status!=='Sent to MSC'&&(!t.assigned_to||t.assigned_to==='')).length;
     const pendingApproval=dashTix.filter(t=>t.status==='Pending Customer Approval').length;
     const payPendingList=allTickets.filter(t=>{const pi=_nwPayInfo(t);return pi&&pi.st!=='received'&&_PAY_FINAL_STATUSES.indexOf(t.status)!==-1;});
     const payPendingCnt=payPendingList.length;
@@ -4671,7 +4671,7 @@ async function renderDashboard(){
         <div class="kpi-prem kpi-prem-blue" style="cursor:pointer;" onclick="showKpiDetail('Total Tickets (${_dpLabel})',window._dashTix)"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Total Tickets</div><span class="kp-icon">🎫</span></div><div class="kp-val">${total}</div><div class="kp-sub">${_dpLabel}</div></div>
         <div class="kpi-prem kpi-prem-amber" style="cursor:pointer;" onclick="showKpiDetail('Active Tickets (${_dpLabel})',window._dashTix.filter(isTicketActive))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Active</div><span class="kp-icon">🔥</span></div><div class="kp-val">${active}</div><div class="kp-sub">In pipeline</div></div>
         <div class="kpi-prem kpi-prem-teal" style="cursor:pointer;" onclick="showKpiDetail('Closed Tickets (${_dpLabel})',window._dashTix.filter(isTicketClosed))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Closed</div><span class="kp-icon">✅</span></div><div class="kp-val">${closed}</div><div class="kp-sub">Successfully resolved</div></div>
-        <div class="kpi-prem kpi-prem-violet" style="cursor:pointer;" onclick="showKpiDetail('Unassigned Tickets (${_dpLabel})',window._dashTix.filter(function(t){return isTicketActive(t)&&(!t.assigned_to||t.assigned_to==='');}))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Unassigned</div><span class="kp-icon">⏳</span></div><div class="kp-val">${unalloc}</div><div class="kp-sub">Needs attention</div></div>
+        <div class="kpi-prem kpi-prem-violet" style="cursor:pointer;" onclick="showKpiDetail('Unassigned Tickets (${_dpLabel})',window._dashTix.filter(function(t){return isTicketActive(t)&&t.status!=='Sent to MSC'&&(!t.assigned_to||t.assigned_to==='');}))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Unassigned</div><span class="kp-icon">⏳</span></div><div class="kp-val">${unalloc}</div><div class="kp-sub">Needs attention</div></div>
       </div>
       ${engChartHtml}
       ${chartHtml}
@@ -6082,7 +6082,7 @@ async function renderMyCalls(){
   document.getElementById('page-content').innerHTML='<div class="loading">Loading...</div>';
   try{
     const engId=currentUser.eng_id||currentUser.user_id;
-    const tickets=await sb('tickets','GET',null,`?assigned_to=eq.${engId}&select=id,assigned_name,created_at,cname,mobile,alt_mobile,model,serial,problem,status,priority,call_type,service_type,se_call_id,tat_date,address,area,city,state,pin,planned_date,sequence_no,remarks&order=created_at.desc`);
+    const tickets=await sb('tickets','GET',null,`?assigned_to=eq.${engId}&select=id,assigned_name,created_at,cname,mobile,alt_mobile,model,serial,problem,status,priority,call_type,service_type,se_call_id,tat_date,address,area,city,state,pin,planned_date,sequence_no,remarks,updated_at&order=created_at.desc`);
     window._myCallsTickets=tickets;
     await mcBuildPrevLocMap(tickets);
     const todayStr=new Date().toLocaleDateString('en-CA');
@@ -6162,18 +6162,37 @@ async function renderMyCalls(){
     const daily={};tickets.forEach(t=>{if(!t.created_at)return;const d=new Date(t.created_at).toLocaleDateString('en-IN',{day:'2-digit',month:'short'});if(!daily[d])daily[d]=0;daily[d]++;});
     const last7=Object.entries(daily).slice(-7);const maxD=Math.max(...last7.map(([,v])=>v),1);
 
+    const _mscT=tickets.filter(t=>t.status==='Sent to MSC');
+    const _workT=tickets.filter(t=>isTicketActive(t)&&t.status!=='Sent to MSC');
+    const _ageOf=t=>t.created_at?Math.max(0,Math.floor((Date.now()-new Date(t.created_at).getTime())/86400000)):0;
+    const _ageKey=d=>d<=1?'0-1':d<=3?'2-3':d<=7?'4-7':'8+';
+    window._myAgeKey=_ageKey;window._myAgeOf=_ageOf;
+    const _ageB=[['0-1','0-1 din'],['2-3','2-3 din'],['4-7','4-7 din'],['8+','8+ din']].map(([k,l])=>({k,l,n:_workT.filter(t=>_ageKey(_ageOf(t))===k).length}));
+    const _flagsOf=t=>{const f=[];
+      if(['Pending Parts','Pending Engineer Stock','Pending Spare'].includes(t.status))f.push('part');
+      if(t.status==='Pending Customer Approval')f.push('approval');
+      if(t.status==='Assigned'&&t.updated_at&&(Date.now()-new Date(t.updated_at).getTime())>=86400000)f.push('notstarted');
+      return f;};
+    window._myFlagsOf=_flagsOf;
+    const _actB=[['part','⏸️ Part pending'],['approval','⏳ Customer approval pending'],['notstarted','▶️ Assign thayu pan start nathi karyu (1+ din)']].map(([k,l])=>({k,l,n:_workT.filter(t=>_flagsOf(t).includes(k)).length}));
+    window._myCallsChipSel=null;
     document.getElementById('page-content').innerHTML=`
       ${punchHtml}
       ${rtoHtml}
       <div id="my-approvals-card"></div>
       <div class="kpi-grid">
         <div class="kpi-card"><div class="kpi-label">Total</div><div class="kpi-value">${tickets.length}</div></div>
-        <div class="kpi-card" style="border-color:#d97706"><div class="kpi-label">Active</div><div class="kpi-value">${tickets.filter(isTicketActive).length}</div></div>
+        <div class="kpi-card" style="border-color:#d97706"><div class="kpi-label">Active (Working)</div><div class="kpi-value">${_workT.length}</div></div>
+        <div class="kpi-card" style="border-color:#7c3aed;cursor:pointer;" onclick="myCallsShowMsc()"><div class="kpi-label">📦 At MSC</div><div class="kpi-value">${_mscT.length}</div></div>
         <div class="kpi-card" style="border-color:#0e9f6e"><div class="kpi-label">Closed</div><div class="kpi-value">${tickets.filter(isTicketClosed).length}</div></div>
       </div>
 
-      ${last7.length?`<div class="card" style="margin-bottom:14px;"><h3 style="font-weight:700;margin-bottom:12px;font-size:14px;">📊 My Daily Calls</h3>
-        <div class="chart-bar-wrap">${last7.map(([d,v])=>`<div class="chart-bar-row"><div class="chart-bar-label">${d}</div><div class="chart-bar-bg"><div class="chart-bar-fill" style="width:${Math.round(v/maxD*100)}%">${v}</div></div></div>`).join('')}</div>
+      ${_workT.length?`<div class="card" style="margin-bottom:14px;">
+        <h3 style="font-weight:700;margin-bottom:8px;font-size:14px;">📅 Mara Pending Calls — Ageing <span style="font-weight:400;font-size:11px;color:var(--text-muted);">(click karo to e calls j dekhase)</span></h3>
+        <div id="my-age-chips" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">${_ageB.map(b=>`<button type="button" data-chip="age:${b.k}" onclick="myCallsChip('age:${b.k}')" style="border:1.5px solid ${b.n&&b.k==='8+'?'#dc2626':'var(--border)'};background:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-size:13px;min-width:90px;text-align:center;"><div style="font-size:20px;font-weight:800;color:${b.n&&b.k==='8+'?'#dc2626':'inherit'};">${b.n}</div><div style="font-size:11px;color:var(--text-muted);">${b.l}</div></button>`).join('')}</div>
+        <h3 style="font-weight:700;margin-bottom:8px;font-size:14px;">⚡ Mare Shu Karvanu Baki Chhe</h3>
+        <div id="my-act-chips" style="display:flex;gap:8px;flex-wrap:wrap;">${_actB.map(b=>`<button type="button" data-chip="flag:${b.k}" onclick="myCallsChip('flag:${b.k}')" style="border:1.5px solid ${b.n?'#f59e0b':'var(--border)'};background:${b.n?'#fffbeb':'#fff'};border-radius:10px;padding:8px 14px;cursor:pointer;font-size:13px;text-align:center;"><div style="font-size:20px;font-weight:800;">${b.n}</div><div style="font-size:11px;color:var(--text-muted);">${b.l}</div></button>`).join('')}</div>
+        <div id="my-chip-clear" style="display:none;margin-top:10px;"><button type="button" class="btn btn-outline btn-sm" onclick="myCallsChip(null)">✕ Filter hatavo</button></div>
       </div>`:''}
       <div id="my-target-card"></div>
       <div class="card"><div class="section-header"><h2>My Calls</h2><div style="display:flex;gap:8px;"><button class="btn btn-outline btn-sm" onclick="openPastReports()">🕐 Past Reports</button><button class="btn btn-outline btn-sm" onclick="openDailyReport()">📋 Daily Report</button><button class="btn btn-primary btn-sm" onclick="openEngNewCall()">➕ New Call</button></div></div>
@@ -6181,7 +6200,8 @@ async function renderMyCalls(){
         <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
           <input type="text" id="my-calls-search" placeholder="🔍 Search ticket, customer, mobile, model, serial..." style="flex:1;min-width:200px;border:1.5px solid var(--border);border-radius:8px;padding:8px 12px;font-size:13px;outline:none;" oninput="filterMyCalls()">
           <select id="my-calls-status" style="border:1.5px solid var(--border);border-radius:8px;padding:8px 10px;font-size:13px;" onchange="filterMyCalls()">
-            <option value="active" selected>Active Only</option>
+            <option value="active" selected>Working Calls</option>
+            <option value="msc">📦 Sent to MSC (${_mscT.length})</option>
             ${window._isCspMgr?'<option value="">All Status</option><option value="closed">Closed Only</option>':''}
           </select>
         </div>
@@ -6208,7 +6228,7 @@ async function renderMyCalls(){
             return sorted.map(t=>{
               const isClosed=!isTicketActive(t);
               const hasRoute=!!routeSeqMap[t.id];
-              return `<div data-id="${t.id}" data-cname="${(t.cname||'').toLowerCase()}" data-mobile="${t.mobile||''}" data-model="${(t.model||'').toLowerCase()}" data-serial="${(t.serial||'').toLowerCase()}" data-status="${isClosed?'closed':'active'}" style="border:1.5px solid ${hasRoute?'#1d4ed8':(isClosed?'var(--border)':'#bfdbfe')};border-radius:12px;padding:14px 16px;margin-bottom:10px;background:${isClosed?'var(--card)':'#f0f7ff'};display:flex;gap:10px;align-items:${hasRoute?'center':'stretch'};">
+              return `<div data-id="${t.id}" data-cname="${(t.cname||'').toLowerCase()}" data-mobile="${t.mobile||''}" data-model="${(t.model||'').toLowerCase()}" data-serial="${(t.serial||'').toLowerCase()}" data-status="${isClosed?'closed':'active'}" data-msc="${t.status==='Sent to MSC'?'1':'0'}" data-age="${_ageKey(_ageOf(t))}" data-flags="${_flagsOf(t).join(' ')}" style="border:1.5px solid ${hasRoute?'#1d4ed8':(isClosed?'var(--border)':'#bfdbfe')};border-radius:12px;padding:14px 16px;margin-bottom:10px;background:${isClosed?'var(--card)':'#f0f7ff'};display:flex;gap:10px;align-items:${hasRoute?'center':'stretch'};">
                 ${hasRoute?`<div style="flex-shrink:0;width:38px;height:38px;border-radius:19px;background:#1d4ed8;color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;">${routeSeqMap[t.id]}</div>`:''}
                 <div style="flex:1;min-width:0;">
                 <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px;">
@@ -6256,12 +6276,38 @@ async function renderMyCalls(){
 function filterMyCalls(){
   var q=(document.getElementById('my-calls-search')?.value||'').toLowerCase().trim();
   var statusF=document.getElementById('my-calls-status')?.value||'';
+  var chip=window._myCallsChipSel||null;
   var cards=document.querySelectorAll('#my-calls-tbody [data-id]');
   cards.forEach(function(card){
     var matchQ=!q||card.dataset.id.toLowerCase().includes(q)||card.dataset.cname.includes(q)||card.dataset.mobile.includes(q)||card.dataset.model.includes(q)||card.dataset.serial.includes(q);
-    var matchS=q||!statusF||(statusF==='active'&&card.dataset.status==='active')||(statusF==='closed'&&card.dataset.status==='closed');
-    card.style.display=(matchQ&&matchS)?'':'none';
+    var isMsc=card.dataset.msc==='1';
+    var matchS=q||!statusF||(statusF==='active'&&card.dataset.status==='active'&&!isMsc)||(statusF==='msc'&&isMsc)||(statusF==='closed'&&card.dataset.status==='closed');
+    var matchC=true;
+    if(chip&&!q){
+      if(isMsc||card.dataset.status!=='active')matchC=false;
+      else if(chip.indexOf('age:')===0)matchC=card.dataset.age===chip.slice(4);
+      else if(chip.indexOf('flag:')===0)matchC=(' '+card.dataset.flags+' ').indexOf(' '+chip.slice(5)+' ')!==-1;
+    }
+    card.style.display=(matchQ&&matchS&&matchC)?'':'none';
   });
+}
+function myCallsChip(key){
+  if(key&&window._myCallsChipSel===key)key=null;
+  window._myCallsChipSel=key;
+  var sel=document.getElementById('my-calls-status');if(sel&&key)sel.value='active';
+  var se=document.getElementById('my-calls-search');if(se&&key)se.value='';
+  document.querySelectorAll('#my-age-chips [data-chip],#my-act-chips [data-chip]').forEach(function(b){
+    var on=b.dataset.chip===key;b.style.outline=on?'3px solid #1d4ed8':'';b.style.background=on?'#eff6ff':'#fff';
+  });
+  var clr=document.getElementById('my-chip-clear');if(clr)clr.style.display=key?'block':'none';
+  filterMyCalls();
+  if(key){var tb=document.getElementById('my-calls-tbody');if(tb)tb.scrollIntoView({behavior:'smooth',block:'start'});}
+}
+function myCallsShowMsc(){
+  window._myCallsChipSel=null;
+  var sel=document.getElementById('my-calls-status');if(sel)sel.value='msc';
+  filterMyCalls();
+  var tb=document.getElementById('my-calls-tbody');if(tb)tb.scrollIntoView({behavior:'smooth',block:'start'});
 }
 
 // NEW CALL
@@ -7372,6 +7418,7 @@ async function viewTicket(id,autoPrint=false){
         <option value="">${t.assigned_name?'Reassign':'Assign'} Engineer...</option>${(allEngineers&&allEngineers.length?allEngineers:[]).map(e=>`<option value="${e.eng_id}|${e.name}">${e.name}</option>`).join('')}
       </select>
       ${isAdminOrWC&&!isClosed?`<button class="btn btn-sm" onclick="closeModal('modal-ticket');openPartRequest('${t.id}','${t.call_type}','${t.service_type}')" style="background:#0d9488;color:#fff;border:none;">📦 Request Part</button>`:''}
+      ${isAdminOrWC&&!isClosed&&(t.service_type||'').toLowerCase().includes('carry')&&['Pending Customer Arrival','Pending Allocation','Assigned','In Progress','Pending Repair Carry In','Pending Parts','Pending Engineer Stock','Pending Customer Approval'].includes(t.status)?`<button class="btn btn-sm" onclick="openDirectMSC('${t.id}')" style="background:#7c3aed;color:#fff;border:none;">📦 Send to MSC (Direct)</button>`:''}
       ${!isClosed?`<button class="btn btn-outline btn-sm" onclick="closeModal('modal-ticket');openAdminEdit('${t.id}')">📝 Add Remark</button>`:''}
       ${isWarranty&&t.warranty_coverage!=='Out of Coverage'?`<button class="btn btn-danger btn-sm" onclick="voidWarranty('${t.id}')">⚠️ Void Warranty</button>`:''}
       ${t.wc_type==='CSP'&&!['Closed','Customer Reject','Call Cancel','Delivered'].includes(t.status)?`<button class="btn btn-sm btn-outline" onclick="openSetTAT('${t.id}','${t.tat_date||''}')">⏱ Set TAT</button>`:''}
@@ -31440,6 +31487,56 @@ window.shopSubmitOrder=async function(){
     document.getElementById('shop-order-form').innerHTML='<div style="text-align:center;padding:32px 20px;"><div style="font-size:56px;margin-bottom:14px;">🎉</div><h2 style="color:#10b981;margin:0 0 8px;font-size:22px;">Order Placed Successfully!</h2><p style="color:#6b7280;font-size:14px;margin:0 0 6px;">Order No: <b style="color:#111;">'+escHtml(data.order_no)+'</b></p><p style="color:#6b7280;font-size:14px;margin:0 0 16px;">Total: <b style="color:#1d4ed8;font-size:16px;">₹'+Math.round(total).toLocaleString('en-IN')+'</b></p><div style="background:#f0fdf4;border-radius:10px;padding:14px;font-size:13px;color:#166534;margin-bottom:16px;text-align:left;line-height:1.8;"><b>What happens next?</b><br>✅ Your order has been received.<br>📞 We will contact you within 24 hours on <b>'+mob+'</b>.<br>💳 Payment details will be shared via WhatsApp.<br>🚚 Order dispatched after payment confirmation.</div><p style="color:#9ca3af;font-size:12px;">Thank you for choosing <b>Bhavi Electronics</b><br><i>Where Customer Delight is First</i></p></div>';
   }catch(e){alert('Unable to place order. Please try again.\nError: '+e.message);}
 };
+// ===== DIRECT MSC (WC/Admin, Carry In) =====
+async function openDirectMSC(id){
+  var old=document.getElementById('direct-msc-ov');if(old)old.remove();
+  var today=new Date().toLocaleDateString('en-CA');
+  var ov=document.createElement('div');ov.id='direct-msc-ov';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px;';
+  ov.innerHTML='<div style="background:#fff;border-radius:14px;padding:18px 20px;width:100%;max-width:440px;max-height:92vh;overflow:auto;">'
+   +'<h3 style="margin:0 0 4px;color:#7c3aed;font-size:16px;">📦 Send to MSC (Direct)</h3>'
+   +'<div style="font-size:12px;color:#6b7280;margin-bottom:12px;">Call: <b>'+escHtml(id)+'</b> — engineer ni update vagar WC thi j MSC par.</div>'
+   +'<datalist id="msc-datalist-wc"></datalist>'
+   +'<div class="form-group" style="margin-bottom:10px;"><label>MSC Center <span class="req">*</span></label><input type="text" id="dm-name" list="msc-datalist-wc" placeholder="Search MSC center..." style="border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:13px;width:100%;box-sizing:border-box;"></div>'
+   +'<div class="form-grid"><div class="form-group"><label>Dispatch Date <span class="req">*</span></label><input type="date" id="dm-date" value="'+today+'"></div>'
+   +'<div class="form-group"><label>Courier Service</label><input type="text" id="dm-courier" placeholder="DTDC, Blue Dart..."></div></div>'
+   +'<div class="form-group" style="margin-top:10px;"><label>Docket / Tracking No</label><input type="text" id="dm-docket" placeholder="Pachhi pan add kari shakay"></div>'
+   +'<div class="form-group" style="margin-top:10px;"><label>Remark / Reason</label><input type="text" id="dm-remark" placeholder="e.g. Engineer e try karyu, repair na thayu"></div>'
+   +'<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;"><button class="btn btn-outline btn-sm" onclick="document.getElementById(\'direct-msc-ov\').remove()">Cancel</button><button class="btn btn-primary btn-sm" id="dm-save" onclick="saveDirectMSC(\''+id+'\')">✅ Save &amp; Send to MSC</button></div></div>';
+  document.body.appendChild(ov);
+  loadMSCCentersDropdown();
+}
+async function saveDirectMSC(id){
+  var name=(document.getElementById('dm-name').value||'').trim();
+  var date=document.getElementById('dm-date').value||'';
+  var courier=(document.getElementById('dm-courier').value||'').trim();
+  var docket=(document.getElementById('dm-docket').value||'').trim();
+  var remark=(document.getElementById('dm-remark').value||'').trim();
+  if(!name){alert('❌ MSC center select karo');return;}
+  if(!date){alert('❌ Dispatch date select karo');return;}
+  var btn=document.getElementById('dm-save');if(btn){btn.disabled=true;btn.textContent='Saving...';}
+  try{
+    var t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];
+    if(!t)throw new Error('Call not found');
+    var now=new Date();
+    var prev=t.status;
+    var tl=Array.isArray(t.timeline)?t.timeline:[];
+    var who=t.assigned_name?('Engineer: '+t.assigned_name):'No engineer (direct)';
+    tl=[...tl,{action:'Sent to MSC',by:currentUser.name,at:now.toISOString(),note:'Direct to MSC by WC — '+who+' | MSC: '+name+' | Date: '+date+' | Courier: '+(courier||'N/A')+' | Docket: '+(docket||'N/A')+' | Prev status: '+prev+(remark?' | '+remark:'')}];
+    await sb('auto_msc_dispatch','POST',{ticket_id:id,msc_name:name,dispatch_date:date,courier_name:courier,docket_no:docket,dispatched_by:currentUser.name,created_at:now.toISOString(),updated_at:now.toISOString()});
+    await sb('tickets','PATCH',{status:'Sent to MSC',timeline:tl,updated_at:now.toISOString()},'?id=eq.'+encodeURIComponent(id));
+    // stop any running work timer on this call so the engineer is free to start another call
+    try{
+      var hhmm=now.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+      var open=await sb('work_logs','GET',null,'?ticket_id=eq.'+encodeURIComponent(id)+'&to_time=eq.OPEN');
+      for(var i=0;i<(open||[]).length;i++){await sb('work_logs','PATCH',{to_time:hhmm},'?id=eq.'+open[i].id).catch(function(){});}
+    }catch(e2){}
+    var ov=document.getElementById('direct-msc-ov');if(ov)ov.remove();
+    try{closeModal('modal-ticket');}catch(e3){}
+    alert('✅ Call MSC par mokli didhi.\nMSC: '+name+(docket?'\nDocket: '+docket:'')+(t.assigned_name?'\nEngineer '+t.assigned_name+' ne e call "Sent to MSC" filter ma dekhase.':''));
+    if(typeof currentPage!=='undefined'){try{navigate(currentPage);}catch(e4){location.reload();}}
+  }catch(e){alert('Error: '+e.message);var b2=document.getElementById('dm-save');if(b2){b2.disabled=false;b2.textContent='✅ Save & Send to MSC';}}
+}
 // ===== MSC WORKFLOW =====
 function onMSCStatusSelect(val){
   var isEng=(currentUser?.role||'engineer')==='engineer';
