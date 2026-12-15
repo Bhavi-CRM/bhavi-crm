@@ -29780,7 +29780,8 @@ function openCropper(src,done){
   var cur=null,dw=0,dh=0,r={x:0,y:0,w:0,h:0},drag=null,H=26;
   function setImg(el){
     cur=el;var nw=el.width||el.naturalWidth,nh=el.height||el.naturalHeight;
-    var maxW=Math.min(window.innerWidth-20,900),maxH=window.innerHeight-150;
+    var vw=window.innerWidth||document.documentElement.clientWidth||screen.width||360,vh=window.innerHeight||document.documentElement.clientHeight||screen.height||640;
+    var maxW=Math.max(200,Math.min(vw-20,900)),maxH=Math.max(200,vh-150);
     var sc=Math.min(maxW/nw,maxH/nh,1);dw=Math.round(nw*sc);dh=Math.round(nh*sc);
     cv.width=dw;cv.height=dh;cv.style.width=dw+'px';cv.style.height=dh+'px';
     r={x:Math.round(dw*.04),y:Math.round(dh*.04),w:Math.round(dw*.92),h:Math.round(dh*.92)};draw();
@@ -29829,6 +29830,9 @@ function openCropper(src,done){
     finish(c.toDataURL('image/jpeg',0.8));
   };
   var im=new Image();im.onload=function(){setImg(im);};im.onerror=function(){ov.remove();done(src);};im.src=src;
+  // phone: camera app returning / rotation can change the viewport — refit the crop area
+  var _rf=function(){if(document.getElementById('crop-ov')&&cur)setImg(cur);else window.removeEventListener('resize',_rf);};
+  window.addEventListener('resize',_rf);window.addEventListener('orientationchange',_rf);
 }
 function _jsLoadResized(file,cb){
   var reader=new FileReader();
@@ -29846,7 +29850,11 @@ function onJsPhotoPick(input){
   var file=input.files&&input.files[0];if(!file)return;
   var slot=window._jsTargetSlot||0;
   _jsLoadResized(file,function(data){
-    openCropper(data,function(out){if(out){window._jsPhotos[slot]={url:out,isNew:true};renderJsAttachSlots();}});
+    setTimeout(function(){
+      // Safety net: if for any reason the crop screen fails, still attach the photo (never lose it)
+      try{openCropper(data,function(out){if(out){window._jsPhotos[slot]={url:out,isNew:true};renderJsAttachSlots();}});}
+      catch(e){window._jsPhotos[slot]={url:data,isNew:true};renderJsAttachSlots();}
+    },350);
   });
   input.value='';
 }
