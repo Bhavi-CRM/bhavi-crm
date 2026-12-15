@@ -2749,6 +2749,13 @@ function _loginIdLookup(val){
   },400);
 }
 function setLoginRole(r){loginRole=r;document.querySelectorAll('.login-tab').forEach((t,i)=>t.classList.toggle('active',(r==='admin'&&i===0)||(r==='engineer'&&i===1)));}
+// First page after login: engineers -> My Calls, Work Controller -> All Tickets, others -> Dashboard
+function _landingPage(){
+  if(!currentUser)return 'dashboard';
+  if(currentUser.role==='engineer')return 'my-calls';
+  if(currentUser.role==='work_controller'||currentUser.role_type==='work_controller')return 'tickets';
+  return 'dashboard';
+}
 async function doLogin(){
   const uid=document.getElementById('login-id').value.trim();
   const pass=document.getElementById('login-pass').value;
@@ -2816,7 +2823,7 @@ async function doLogin(){
     await loadFieldRules();
     loadTGSettings();
     setupNav();
-    await navigate(currentUser.role==='engineer'?'my-calls':'dashboard');
+    await navigate(_landingPage());
     setTimeout(setupNav, 100);
     setTimeout(checkTATReminder, 800);
     setTimeout(showTodaysTopEngPopup, 1000);
@@ -2975,7 +2982,7 @@ async function tryAutoLogin(){
     await loadMasterData();
     await loadLogoFromDB();
     loadTGSettings();
-    await navigate(currentUser.role==='engineer'?'my-calls':'dashboard');
+    await navigate(_landingPage());
     setTimeout(setupNav,100);
     setTimeout(checkTATReminder, 800);
     setTimeout(showTodaysTopEngPopup, 1000);
@@ -5280,7 +5287,7 @@ async function doSavePunchIn(loc){
   startWorkLogReminder();
   stopPunchCamera();
   alert('Punch In successful! ✅\nTime: '+ps.punch_in_time);
-  navigate(currentUser&&currentUser.role==='engineer'?'my-calls':'dashboard');
+  navigate(_landingPage());
 }
 function doPunchOut(){
   if(ATT_EXCLUDED_IDS.includes(currentUser.eng_id||currentUser.user_id)){alert('This account does not require Punch Out.');return;}
