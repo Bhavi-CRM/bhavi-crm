@@ -3758,6 +3758,17 @@ async function navigate(page){
     if(ls)ls.style.display='flex';
     return;
   }
+  // Keep part-driven statuses honest for OLD calls too: whenever admin / WC / manager moves
+  // between pages (at most once every 2 minutes), re-check every Pending Parts / Pending Repair
+  // call against real stock. Calls whose part is gone go back to Pending Parts, calls whose part
+  // has arrived move forward.
+  try{
+    var _r=currentUser.role,_isOffice=(_r==='admin'||_r==='work_controller'||currentUser.role_type==='work_controller'||window._isCspMgr);
+    if(_isOffice&&(!window._lastPartsRecheck||Date.now()-window._lastPartsRecheck>120000)){
+      window._lastPartsRecheck=Date.now();
+      setTimeout(function(){try{checkPendingPartsAuto();}catch(e){}},2500);
+    }
+  }catch(e){}
   // Punch-in gate — everyone except ADMIN001/ENG001/ENG002 must punch in
   // before seeing any data or starting any call work/visit. Checked on every
   // navigation (not just login) so it also catches someone who punches out
@@ -16585,7 +16596,14 @@ async function printJobSheet(){
       'પ્રોડક્ટ લેતી વખતે આ સ્લિપ બતાવવી ફરજિયાત છે.');
   }
   const logoImg=function(h){return logoData?`<img src="${logoData}" style="height:${h}mm;display:block;object-fit:contain;">`:`<div style="font-size:18px;font-weight:900;">Bhavi Electronics</div>`;};
-  const dateStr=t.created_at?(new Date(t.created_at).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'})+', '+new Date(t.created_at).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:true}).toUpperCase()):'-';
+  // Booking time = the "Call Logged" entry of the timeline (same value the ticket history shows).
+  // Fallback: created_at, treated as UTC when it carries no timezone marker.
+  let _tl0=t.timeline;if(typeof _tl0==='string'){try{_tl0=JSON.parse(_tl0);}catch(e){_tl0=[];}}
+  const _logged=(Array.isArray(_tl0)?_tl0:[]).find(x=>x&&x.at&&/call logged/i.test(x.action||''))||(Array.isArray(_tl0)?_tl0:[]).find(x=>x&&x.at);
+  let _stamp=_logged?_logged.at:t.created_at;
+  if(_stamp&&typeof _stamp==='string'&&!/(Z|[+-]\d\d:?\d\d)$/.test(_stamp))_stamp=_stamp.replace(' ','T')+'Z';
+  const _dObj=_stamp?new Date(_stamp):null;
+  const dateStr=(_dObj&&!isNaN(_dObj))?(_dObj.toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'})+', '+_dObj.toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:true}).toUpperCase()):'-';
   const descShort=(t.description||'').length>120?(t.description||'').slice(0,117)+'…':(t.description||'');
   const sparesRows=sp.filter(s=>!s.requested).map(s=>`<tr><td>${E(s.code||'-')}</td><td>${E(s.name)}</td><td style="text-align:center;">${s.qty}</td><td style="text-align:right;">₹${s.price||0}</td><td style="text-align:right;">₹${((s.qty||0)*(s.price||0)).toFixed(2)}</td></tr>`).join('');
   const css=`*{box-sizing:border-box;margin:0;padding:0;}
