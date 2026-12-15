@@ -16681,7 +16681,8 @@ th{background:#d4d4d4}.pt th{font-size:8.5px;text-transform:uppercase;letter-spa
   <div class="hdr"><div class="hl">${logoImg(10)}<div><div class="co">BHAVI ELECTRONICS & AUTOMATION</div>
    <div class="ci">101, Shivalik-10, Opp. SBI Zonal Office, S.M. Road, Ambawadi, Ahmedabad-380015<br>079-26306293/94 | +91 9574004969</div></div></div>
    <div class="jr"><div class="jt">SERVICE JOB SHEET <span style="font-size:9px;font-weight:700;border:1px solid #333;padding:1px 5px;border-radius:3px;margin-left:4px">OFFICE COPY</span></div>
-    <div style="margin-top:3px"><span class="tk">${E(t.id)}</span></div><div>Date: <b>${dateStr}</b>${t.se_call_id?` &nbsp;|&nbsp; SE: <b>${E(t.se_call_id)}</b>`:''}</div></div></div>
+    <div style="margin-top:3px"><span class="tk">${E(t.id)}</span></div><div>Date: <b>${dateStr}</b>${t.se_call_id?` &nbsp;|&nbsp; SE: <b>${E(t.se_call_id)}</b>`:''}</div>
+    <div style="margin-top:3px;display:flex;align-items:center;justify-content:flex-end;gap:5px;font-size:9px;font-weight:700;">No. of Pages (Job Sheet): <span style="display:inline-block;width:20mm;height:5.5mm;border:1.4px solid #000;border-radius:2px;"></span></div></div></div>
   ${isOOC?`<div class="void">⚠️ WARRANTY VOID — ${E(t.coverage_remark||'')}</div>`:''}
   <div class="sec"><div class="st">Customer</div><div class="sb g2" style="align-items:start">
    <div style="display:grid;gap:5px"><div class="il big"><span class="l">Name</span><span class="val">${E(t.cname)}</span></div><div class="il big"><span class="l">Mobile</span><span class="val">${E(t.mobile)}${t.alt_mobile?' / '+E(t.alt_mobile):''}</span></div></div>
@@ -29737,6 +29738,7 @@ function renderJsAttachSlots(){
       html+='<div style="display:flex;align-items:center;gap:8px;">'
         +'<img src="'+cur.url+'" style="width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid #e2e8f0;cursor:pointer;" onclick="showPhotoFull(\''+encodeURIComponent(cur.url)+'\')">'
         +'<span style="color:#15803d;font-size:12px;font-weight:700;">✅ Attached</span>'
+        +(cur.isNew?'<button type="button" onclick="jsRecrop('+i+')" style="background:#e0f2fe;color:#0369a1;border:none;border-radius:6px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer;">✂ Crop</button>':'')
         +'<button type="button" onclick="jsRemovePhoto('+i+')" style="margin-left:auto;background:#fee2e2;color:#b91c1c;border:none;border-radius:6px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer;">✕ Remove</button>'
         +'</div>';
     }else{
@@ -29760,55 +29762,109 @@ function jsRemovePhoto(i){
   if(i===1&&window._jsPhotos[2]){window._jsPhotos[1]=window._jsPhotos[2];window._jsPhotos[2]=null;}
   renderJsAttachSlots();
 }
+// ── CROP TOOL for Job Sheet attachments (camera + gallery) ──
+// openCropper(dataUrl, done): done(croppedDataUrl) on Crop/Use full, done(null) on Skip.
+function openCropper(src,done){
+  var old=document.getElementById('crop-ov');if(old)old.remove();
+  var ov=document.createElement('div');ov.id='crop-ov';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.94);z-index:200000;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px;';
+  ov.innerHTML='<div style="color:#fff;font-size:13px;margin-bottom:8px;text-align:center;">✂️ Corners kheencho — faqat Job Sheet j rakho. <span style="opacity:.7">(andar kheencho = rect hilavo)</span></div>'
+   +'<canvas id="crop-cv" style="touch-action:none;max-width:100%;border-radius:6px;background:#000;"></canvas>'
+   +'<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;justify-content:center;">'
+   +'<button id="crop-rot" type="button" class="btn btn-outline btn-sm" style="background:#fff;">↻ Rotate</button>'
+   +'<button id="crop-full" type="button" class="btn btn-outline btn-sm" style="background:#fff;">Use full photo</button>'
+   +'<button id="crop-skip" type="button" class="btn btn-outline btn-sm" style="background:#fff;">Cancel</button>'
+   +'<button id="crop-ok" type="button" class="btn btn-primary btn-sm">✂ Crop &amp; Use</button></div>';
+  document.body.appendChild(ov);
+  var cv=document.getElementById('crop-cv'),ctx=cv.getContext('2d');
+  var cur=null,dw=0,dh=0,r={x:0,y:0,w:0,h:0},drag=null,H=26;
+  function setImg(el){
+    cur=el;var nw=el.width||el.naturalWidth,nh=el.height||el.naturalHeight;
+    var maxW=Math.min(window.innerWidth-20,900),maxH=window.innerHeight-150;
+    var sc=Math.min(maxW/nw,maxH/nh,1);dw=Math.round(nw*sc);dh=Math.round(nh*sc);
+    cv.width=dw;cv.height=dh;cv.style.width=dw+'px';cv.style.height=dh+'px';
+    r={x:Math.round(dw*.04),y:Math.round(dh*.04),w:Math.round(dw*.92),h:Math.round(dh*.92)};draw();
+  }
+  function draw(){
+    ctx.clearRect(0,0,dw,dh);ctx.drawImage(cur,0,0,dw,dh);
+    ctx.fillStyle='rgba(0,0,0,.55)';
+    ctx.fillRect(0,0,dw,r.y);ctx.fillRect(0,r.y+r.h,dw,dh-r.y-r.h);ctx.fillRect(0,r.y,r.x,r.h);ctx.fillRect(r.x+r.w,r.y,dw-r.x-r.w,r.h);
+    ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.strokeRect(r.x,r.y,r.w,r.h);
+    ctx.strokeStyle='rgba(255,255,255,.35)';ctx.lineWidth=1;
+    for(var i=1;i<3;i++){ctx.beginPath();ctx.moveTo(r.x+r.w*i/3,r.y);ctx.lineTo(r.x+r.w*i/3,r.y+r.h);ctx.moveTo(r.x,r.y+r.h*i/3);ctx.lineTo(r.x+r.w,r.y+r.h*i/3);ctx.stroke();}
+    ctx.fillStyle='#22d3ee';
+    [[r.x,r.y],[r.x+r.w,r.y],[r.x,r.y+r.h],[r.x+r.w,r.y+r.h]].forEach(function(c){ctx.beginPath();ctx.arc(c[0],c[1],11,0,7);ctx.fill();});
+  }
+  function pt(e){var b=cv.getBoundingClientRect();return{x:(e.clientX-b.left)*dw/b.width,y:(e.clientY-b.top)*dh/b.height};}
+  cv.addEventListener('pointerdown',function(e){
+    var p=pt(e),cs=[['tl',r.x,r.y],['tr',r.x+r.w,r.y],['bl',r.x,r.y+r.h],['br',r.x+r.w,r.y+r.h]],hit=null;
+    cs.forEach(function(c){if(Math.abs(p.x-c[1])<=H&&Math.abs(p.y-c[2])<=H&&!hit)hit=c[0];});
+    if(!hit&&p.x>r.x&&p.x<r.x+r.w&&p.y>r.y&&p.y<r.y+r.h)hit='move';
+    if(hit){drag={m:hit,p:p,r:Object.assign({},r)};cv.setPointerCapture(e.pointerId);e.preventDefault();}
+  });
+  cv.addEventListener('pointermove',function(e){
+    if(!drag)return;var p=pt(e),dx=p.x-drag.p.x,dy=p.y-drag.p.y,o=drag.r,m=drag.m,MIN=40;
+    var x1=o.x,y1=o.y,x2=o.x+o.w,y2=o.y+o.h;
+    if(m==='move'){var nx=Math.max(0,Math.min(dw-o.w,o.x+dx)),ny=Math.max(0,Math.min(dh-o.h,o.y+dy));r={x:nx,y:ny,w:o.w,h:o.h};}
+    else{
+      if(m[1]==='l')x1=Math.max(0,Math.min(x2-MIN,o.x+dx));else x2=Math.min(dw,Math.max(x1+MIN,o.x+o.w+dx));
+      if(m[0]==='t')y1=Math.max(0,Math.min(y2-MIN,o.y+dy));else y2=Math.min(dh,Math.max(y1+MIN,o.y+o.h+dy));
+      r={x:x1,y:y1,w:x2-x1,h:y2-y1};
+    }
+    draw();e.preventDefault();
+  });
+  function end(){drag=null;}cv.addEventListener('pointerup',end);cv.addEventListener('pointercancel',end);
+  function finish(val){ov.remove();done(val);}
+  document.getElementById('crop-skip').onclick=function(){finish(null);};
+  document.getElementById('crop-full').onclick=function(){finish(src);};
+  document.getElementById('crop-rot').onclick=function(){
+    var nw=cur.width||cur.naturalWidth,nh=cur.height||cur.naturalHeight,c=document.createElement('canvas');c.width=nh;c.height=nw;
+    var x=c.getContext('2d');x.translate(nh/2,nw/2);x.rotate(Math.PI/2);x.drawImage(cur,-nw/2,-nh/2);setImg(c);
+  };
+  document.getElementById('crop-ok').onclick=function(){
+    var nw=cur.width||cur.naturalWidth,nh=cur.height||cur.naturalHeight,k=nw/dw;
+    var sx=r.x*k,sy=r.y*k,sw=r.w*k,sh=r.h*k,sc=Math.min(1,1600/Math.max(sw,sh));
+    var c=document.createElement('canvas');c.width=Math.max(1,Math.round(sw*sc));c.height=Math.max(1,Math.round(sh*sc));
+    c.getContext('2d').drawImage(cur,sx,sy,sw,sh,0,0,c.width,c.height);
+    finish(c.toDataURL('image/jpeg',0.8));
+  };
+  var im=new Image();im.onload=function(){setImg(im);};im.onerror=function(){ov.remove();done(src);};im.src=src;
+}
+function _jsLoadResized(file,cb){
+  var reader=new FileReader();
+  reader.onload=function(e){var img=new Image();img.onload=function(){
+    var maxW=2000,scale=Math.min(1,maxW/img.width),c=document.createElement('canvas');
+    c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    cb(c.toDataURL('image/jpeg',0.85));};img.src=e.target.result;};
+  reader.readAsDataURL(file);
+}
+function jsRecrop(i){
+  var cur=window._jsPhotos[i];if(!cur||!cur.url)return;
+  openCropper(cur.url,function(out){if(out){window._jsPhotos[i]={url:out,isNew:true};renderJsAttachSlots();}});
+}
 function onJsPhotoPick(input){
   var file=input.files&&input.files[0];if(!file)return;
   var slot=window._jsTargetSlot||0;
-  var reader=new FileReader();
-  reader.onload=function(e){
-    var img=new Image();
-    img.onload=function(){
-      var maxW=1400;var scale=Math.min(1,maxW/img.width);
-      var canvas=document.createElement('canvas');
-      canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);
-      canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
-      window._jsPhotos[slot]={url:canvas.toDataURL('image/jpeg',0.72),isNew:true};
-      renderJsAttachSlots();
-    };
-    img.src=e.target.result;
-  };
-  reader.readAsDataURL(file);
+  _jsLoadResized(file,function(data){
+    openCropper(data,function(out){if(out){window._jsPhotos[slot]={url:out,isNew:true};renderJsAttachSlots();}});
+  });
   input.value='';
 }
-// Pick 2-3 photos from the gallery in ONE go — first empty slot gets filled
-// first (usually the Job Sheet Photo), any remaining files fill the extra
-// slots in order, up to however many slots are actually free. Same resize
-// pipeline as the single-photo picker, just fanned out across files.
 function onJsPhotoPickMulti(input){
   var files=input.files?Array.prototype.slice.call(input.files):[];
   if(!files.length)return;
   var emptySlots=[];
   for(var i=0;i<3;i++){if(!(window._jsPhotos[i]&&window._jsPhotos[i].url))emptySlots.push(i);}
   var toProcess=files.slice(0,emptySlots.length);
-  var remaining=toProcess.length;
-  if(!remaining){alert('📎 Badha attachment slots bharai gaya chhe — pehla ek remove karo, pachi biju add karo.');input.value='';return;}
-  toProcess.forEach(function(file,idx){
-    var slot=emptySlots[idx];
-    var reader=new FileReader();
-    reader.onload=function(e){
-      var img=new Image();
-      img.onload=function(){
-        var maxW=1400;var scale=Math.min(1,maxW/img.width);
-        var canvas=document.createElement('canvas');
-        canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);
-        canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
-        window._jsPhotos[slot]={url:canvas.toDataURL('image/jpeg',0.72),isNew:true};
-        remaining--;
-        if(remaining<=0)renderJsAttachSlots();
-      };
-      img.src=e.target.result;
-    };
-    reader.readAsDataURL(file);
-  });
+  if(!toProcess.length){alert('📎 Badha attachment slots bharai gaya chhe — pehla ek remove karo, pachi biju add karo.');input.value='';return;}
+  var idx=0;
+  (function next(){
+    if(idx>=toProcess.length){renderJsAttachSlots();return;}
+    var slot=emptySlots[idx],file=toProcess[idx];idx++;
+    _jsLoadResized(file,function(data){
+      openCropper(data,function(out){if(out)window._jsPhotos[slot]={url:out,isNew:true};next();});
+    });
+  })();
   input.value='';
 }
 
