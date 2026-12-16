@@ -3767,6 +3767,7 @@ async function navigate(page){
     if(_isOffice&&(!window._lastPartsRecheck||Date.now()-window._lastPartsRecheck>120000)){
       window._lastPartsRecheck=Date.now();
       setTimeout(function(){try{checkPendingPartsAuto();}catch(e){}},2500);
+      setTimeout(function(){try{releaseStaleVisitChargeGate();}catch(e){}},3500);
     }
   }catch(e){}
   // Punch-in gate — everyone except ADMIN001/ENG001/ENG002 must punch in
@@ -8061,6 +8062,20 @@ async function voidWarranty(id){
 // to the visit/service charge — see saveNewCall's _needsVisitChargeApproval.
 // Approve → the call becomes normally allocatable; Reject → the call is over,
 // same as any other Customer Reject, no charges (per the agreed design).
+// Self-heal: any call still sitting in "Pending Visit Charge Approval" although it is NOT
+// CSP + Non-Warranty + On Site any more (e.g. corrected to Warranty by an edit) is released.
+async function releaseStaleVisitChargeGate(){
+  try{
+    const rows=await sb('tickets','GET',null,'?status=eq.Pending Visit Charge Approval');
+    for(const t of (rows||[])){
+      const nw=t.call_type==='Non-Warranty'||t.call_type==='Non-Warranty Repeat';
+      if(t.wc_type==='CSP'&&nw&&t.service_type==='On Site')continue; // gate still valid
+      const ns=t.assigned_to?'Assigned':'Pending Allocation';
+      const tl=[...(await _freshTimeline(t.id,t)),{action:'Visit Charge Gate Cleared',by:'System',at:new Date().toISOString(),note:'Call is '+(t.call_type||'-')+' / '+(t.service_type||'-')+' — visit charge approval not required, moved to '+ns+'.'}];
+      await sb('tickets','PATCH',{status:ns,timeline:tl,updated_at:new Date().toISOString()},`?id=eq.${encodeURIComponent(t.id)}`);
+    }
+  }catch(e){console.log('releaseStaleVisitChargeGate:',e);}
+}
 async function approveVisitCharge(id){
   let t=allTickets.find(x=>x.id===id);
   if(!t){const r=await sb('tickets','GET',null,`?id=eq.${id}`);t=r[0];}
@@ -17125,6 +17140,13 @@ async function approveReportEdit(ticketId){
     patch.status='Pending Visit Charge Approval';
     patch.assigned_to=null;patch.assigned_name=null;
     tl=[...tl,{action:'Routed to Pending Visit Charge Approval',by:'System',at:now,note:'Edit changed this call to CSP Non-Warranty On Site — visit/service charge must be confirmed with the customer before allocation, same as a new call of this type.'}];
+  }
+  // Reverse case: call was (wrongly) booked as CSP Non-Warranty On Site and is now corrected to
+  // Warranty / Carry In. It must NOT keep waiting for a visit-charge confirmation that no longer applies.
+  if(!needsVisitChargeApproval&&t.status==='Pending Visit Charge Approval'){
+    const _rel=(patch.assigned_to!==undefined?patch.assigned_to:t.assigned_to)?'Assigned':'Pending Allocation';
+    patch.status=_rel;
+    tl=[...tl,{action:'Visit Charge Gate Cleared',by:'System',at:now,note:'Edit changed this call to '+mergedCallType+' / '+mergedServiceType+' — visit charge approval is not required, moved to '+_rel+'.'}];
   }
   patch.timeline=tl;
   try{
