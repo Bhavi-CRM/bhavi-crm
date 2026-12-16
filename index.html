@@ -8893,7 +8893,7 @@ async function openEngUpdate(id){
     </div>`:''}
     ${(t.wc_type==='CSP'&&!_isFujifilmTicket(t))?`<div class="form-group" style="margin-bottom:12px;background:#f5f3ff;border:1.5px solid #c4b5fd;border-radius:8px;padding:10px 12px;">
       <label style="font-weight:700;color:#5b21b6;font-size:12px;">📄 Page Count <span style="color:#ef4444;">*</span> <span style="font-size:11px;font-weight:400;color:#6d28d9;">(CSP call — required to close)</span></label>
-      <input type="number" id="upd-page-count" min="0" value="${t.page_count!=null?t.page_count:''}" placeholder="e.g. 1250" autocomplete="off" inputmode="numeric" style="margin-top:4px;border-color:#c4b5fd;">
+      <input type="text" id="upd-page-count" name="pgcnt_${Date.now()%100000}" value="${t.page_count!=null?t.page_count:''}" placeholder="e.g. 1250" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" data-lpignore="true" data-1p-ignore="true" data-form-type="other" oninput="this.value=this.value.replace(/[^0-9]/g,'')" style="margin-top:4px;border-color:#c4b5fd;">
       <label style="display:flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:#6d28d9;cursor:pointer;">
         <input type="checkbox" id="upd-page-count-blank" onchange="var pc=document.getElementById('upd-page-count');if(this.checked){pc.value='0';pc.disabled=true;}else{pc.disabled=document.getElementById('upd-page-count-skip')?.checked;if(!pc.disabled)pc.value='';}">
         Total Blank machine (0 pages — new/unused, no counter reading needed)
@@ -14192,14 +14192,23 @@ function epClearPartSearch(prefix){
   const qEl=document.getElementById(prefix+'-part-q');if(qEl)qEl.value='';
   epHideDrop(prefix);
 }
-function epEngOpts(){
-  const fromStock=[...new Set(allEngStock.map(s=>s.owner))];
-  const fromUsers=(allEngineers||[]).map(e=>e.name);
-  const all=[...new Set([...fromStock,...fromUsers])].sort();
+function epEngOpts(mode){
+  // Only ACTIVE engineers can be picked for Issue / Usage. A disabled engineer never shows up.
+  // Exception: the Return screen keeps a disabled engineer ONLY while they still hold stock,
+  // so those parts can still be taken back (marked "inactive").
+  const active=[...new Set((allEngineers||[]).map(e=>e.name))];
+  let all=active.slice();
+  let inactiveHolders=[];
+  if(mode==='return'){
+    const held={};(allEngStock||[]).forEach(s=>{if((parseFloat(s.qty)||0)>0)held[s.owner]=1;});
+    inactiveHolders=Object.keys(held).filter(n=>!active.includes(n));
+    all=all.concat(inactiveHolders);
+  }
+  all=[...new Set(all)].sort();
   // No default selection — the browser otherwise silently pre-selects the
   // first name alphabetically, so a form submitted without touching this
   // dropdown quietly issues/uses parts against the wrong engineer.
-  return '<option value="">— Select Engineer —</option>'+(all.map(n=>`<option value="${n}">${n}</option>`).join('')||'<option disabled>No engineers found</option>');
+  return '<option value="">— Select Engineer —</option>'+(all.map(n=>`<option value="${n}">${n}${inactiveHolders.includes(n)?' (inactive — return stock only)':''}</option>`).join('')||'<option disabled>No engineers found</option>');
 }
 
 function openEngIssue(){
@@ -14513,7 +14522,7 @@ async function markSelectedWarrantyDone(){
   }catch(e){alert('Error: '+e.message);}
 }
 function openEngReturn(){
-  document.getElementById('er-engineer').innerHTML=epEngOpts();
+  document.getElementById('er-engineer').innerHTML=epEngOpts('return');
   epClearPartSearch('er');
   document.getElementById('er-qty').value=1;
   document.getElementById('er-notes').value='';
@@ -29868,7 +29877,7 @@ function openCropper(src,done){
   var old=document.getElementById('crop-ov');if(old)old.remove();
   var ov=document.createElement('div');ov.id='crop-ov';
   ov.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.94);z-index:200000;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px;';
-  ov.innerHTML='<div style="color:#fff;font-size:13px;margin-bottom:8px;text-align:center;">✂️ Drag any <b>corner</b> or any <b>edge</b> — width and height are fully free. <span style="opacity:.7">(drag inside = move the box)</span></div>'
+  ov.innerHTML='<div style="color:#fff;font-size:13px;margin-bottom:8px;text-align:center;">Full photo is selected. Only if you need to crop: drag any <b>corner</b> or <b>edge</b> inwards. <span style="opacity:.7">(no crop needed → tap “Use full photo”)</span></div>'
    +'<canvas id="crop-cv" style="touch-action:none;max-width:100%;border-radius:6px;background:#000;"></canvas>'
    +'<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;justify-content:center;">'
    +'<button id="crop-rot" type="button" class="btn btn-outline btn-sm" style="background:#fff;">↻ Rotate</button>'
@@ -29877,17 +29886,18 @@ function openCropper(src,done){
    +'<button id="crop-ok" type="button" class="btn btn-primary btn-sm">✂ Crop &amp; Use</button></div>';
   document.body.appendChild(ov);
   var cv=document.getElementById('crop-cv'),ctx=cv.getContext('2d');
-  var cur=null,dw=0,dh=0,r={x:0,y:0,w:0,h:0},drag=null,H=26;
+  var cur=null,dw=0,dh=0,r={x:0,y:0,w:0,h:0},drag=null,H=26,P=14;
   function setImg(el){
     cur=el;var nw=el.width||el.naturalWidth,nh=el.height||el.naturalHeight;
     var vw=window.innerWidth||document.documentElement.clientWidth||screen.width||360,vh=window.innerHeight||document.documentElement.clientHeight||screen.height||640;
     var maxW=Math.max(200,Math.min(vw-20,900)),maxH=Math.max(200,vh-150);
     var sc=Math.min(maxW/nw,maxH/nh,1);dw=Math.round(nw*sc);dh=Math.round(nh*sc);
-    cv.width=dw;cv.height=dh;cv.style.width=dw+'px';cv.style.height=dh+'px';
-    r={x:Math.round(dw*.04),y:Math.round(dh*.04),w:Math.round(dw*.92),h:Math.round(dh*.92)};draw();
+    cv.width=dw+2*P;cv.height=dh+2*P;cv.style.width=(dw+2*P)+'px';cv.style.height=(dh+2*P)+'px';
+    // default = FULL photo selected; user only drags edges in if a crop is really needed
+    r={x:0,y:0,w:dw,h:dh};draw();
   }
   function draw(){
-    ctx.clearRect(0,0,dw,dh);ctx.drawImage(cur,0,0,dw,dh);
+    ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,cv.width,cv.height);ctx.translate(P,P);ctx.drawImage(cur,0,0,dw,dh);
     ctx.fillStyle='rgba(0,0,0,.55)';
     ctx.fillRect(0,0,dw,r.y);ctx.fillRect(0,r.y+r.h,dw,dh-r.y-r.h);ctx.fillRect(0,r.y,r.x,r.h);ctx.fillRect(r.x+r.w,r.y,dw-r.x-r.w,r.h);
     ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.strokeRect(r.x,r.y,r.w,r.h);
@@ -29900,7 +29910,7 @@ function openCropper(src,done){
     [[r.x+r.w/2,r.y,22,8],[r.x+r.w/2,r.y+r.h,22,8],[r.x,r.y+r.h/2,8,22],[r.x+r.w,r.y+r.h/2,8,22]].forEach(function(e){
       ctx.beginPath();ctx.roundRect?ctx.roundRect(e[0]-e[2]/2,e[1]-e[3]/2,e[2],e[3],4):ctx.rect(e[0]-e[2]/2,e[1]-e[3]/2,e[2],e[3]);ctx.fill();});
   }
-  function pt(e){var b=cv.getBoundingClientRect();return{x:(e.clientX-b.left)*dw/b.width,y:(e.clientY-b.top)*dh/b.height};}
+  function pt(e){var b=cv.getBoundingClientRect();return{x:(e.clientX-b.left)*cv.width/b.width-P,y:(e.clientY-b.top)*cv.height/b.height-P};}
   cv.addEventListener('pointerdown',function(e){
     var p=pt(e),cs=[['tl',r.x,r.y],['tr',r.x+r.w,r.y],['bl',r.x,r.y+r.h],['br',r.x+r.w,r.y+r.h]],hit=null;
     cs.forEach(function(c){if(Math.abs(p.x-c[1])<=H&&Math.abs(p.y-c[2])<=H&&!hit)hit=c[0];});
