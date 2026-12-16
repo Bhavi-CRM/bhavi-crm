@@ -5758,7 +5758,7 @@ function renderTicketTable(filtered){
         </div>
       </div>
       <div class="filter-bar" style="flex-wrap:wrap;gap:8px;">
-        <input type="text" id="ticket-search" placeholder="Search..." value="${F.search.replace(/"/g,'&quot;')}" oninput="filterTickets()" style="flex:1;min-width:180px;">
+        <input type="text" id="ticket-search" placeholder="Search ticket, name, mobile, serial, SE call id..." value="${F.search.replace(/"/g,'&quot;')}" oninput="filterTickets()" style="flex:1;min-width:180px;">
         <select id="ticket-status-filter" onchange="filterTickets()">
           <option value="">All Status</option>
           ${selOpt('Pending Visit Charge Approval','Pending Visit Charge Approval')}${selOpt('Pending Customer Arrival','Pending Customer Arrival')}${selOpt('Pending Allocation','Pending Allocation')}${selOpt('Assigned','Assigned')}${selOpt('In Progress','In Progress')}
@@ -5877,7 +5877,9 @@ function filterTickets(keepPage){
   window._tkF={search:qRaw,status:s,type:tp,wc:wc,svc:svc,brand:brand,eng:eng,problem:problem,inv:inv,pay:pay};
   const showAll=!!(q||s||inv||problem||pay);
   const f=allTickets.filter(t=>{
-    const mQ=!q||[t.id,t.cname,t.serial,t.model,t.mobile,t.assigned_name,t.city].some(v=>(v||'').toLowerCase().includes(q));
+    const _qn=q.replace(/[^a-z0-9]/g,'');
+    const mQ=!q||[t.id,t.cname,t.serial,t.model,t.mobile,t.alt_mobile,t.assigned_name,t.city,t.se_call_id].some(v=>(v||'').toLowerCase().includes(q))
+      ||(_qn.length>=4&&((t.se_call_id||'').toLowerCase().replace(/[^a-z0-9]/g,'').includes(_qn)));
     const mBrand=!brand||t.brand_name?.toLowerCase().includes(brand.toLowerCase());
     const mOpen=showAll||!TERMINAL_TICKET_STATUSES.includes(t.status);
     const isNW=t.call_type==='Non-Warranty'||t.call_type==='Non-Warranty Repeat';
@@ -5902,7 +5904,9 @@ async function exportFilteredTickets(){
   const problem=document.getElementById('ticket-problem-filter')?.value||'';
   const payF=document.getElementById('ticket-pay-filter')?.value||'';
   const filtered=allTickets.filter(t=>{
-    const mQ=!q||[t.id,t.cname,t.serial,t.model,t.mobile,t.assigned_name,t.city].some(v=>(v||'').toLowerCase().includes(q));
+    const _qn=q.replace(/[^a-z0-9]/g,'');
+    const mQ=!q||[t.id,t.cname,t.serial,t.model,t.mobile,t.alt_mobile,t.assigned_name,t.city,t.se_call_id].some(v=>(v||'').toLowerCase().includes(q))
+      ||(_qn.length>=4&&((t.se_call_id||'').toLowerCase().replace(/[^a-z0-9]/g,'').includes(_qn)));
     const mBrand=!brand||t.brand_name?.toLowerCase().includes(brand.toLowerCase());
     const mProblem=!problem||(t.problem||'').toLowerCase().includes(problem.toLowerCase());
     const _pi=payF?_nwPayInfo(t):null;
@@ -11803,9 +11807,10 @@ function openBulkPriceUpdate(){
     +'<div style="background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:12.5px;color:#9a3412;">📋 Upload Canon\'s (or any) price list as <b>Excel/CSV</b> — even 10,000-20,000 rows is fine. Only the codes that match a part already in OUR inventory get updated; everything else is ignored, so it\'s safe to upload the FULL list every time. Got a <b>PDF</b> from Canon? Convert it to Excel first (Acrobat "Export PDF", ilovepdf.com, or just ask Canon for the Excel version) — a PDF table can\'t be parsed reliably here.</div>'
     +'<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">'
     +'<button class="btn btn-outline btn-sm" onclick="downloadBulkPriceTemplate()">📄 Download Template (Excel)</button>'
-    +'<input type="file" id="bulk-price-upload" accept=".xlsx,.xls,.csv" style="display:none;" onchange="uploadBulkPriceFile(this)">'
-    +'<button class="btn btn-outline btn-sm" onclick="document.getElementById(\'bulk-price-upload\').click()">📥 Upload Price List</button>'
+    +'<input type="file" id="bulk-price-upload" accept=".xlsx,.xls,.csv,.pdf,application/pdf" style="display:none;" onchange="uploadBulkPriceFile(this)">'
+    +'<button class="btn btn-outline btn-sm" onclick="document.getElementById(\'bulk-price-upload\').click()">📥 Upload Price List (Excel / CSV / PDF)</button>'
     +'</div>'
+    +'<div style="font-size:12px;color:#0369a1;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:8px 12px;margin-bottom:10px;">📄 <b>Canon PDF</b> pan seedhu upload kari shako (200+ page chale). Columns: Item Code · Description · DTP · MRP. System pote vanchi ne match karse — Excel ma convert karvani jarur nathi.</div>'
     +'<div id="bulk-price-summary"></div>'
     +'<div id="bulk-price-preview"></div>'
     +'<div style="margin-top:16px;"><label style="font-weight:700;font-size:13px;display:block;margin-bottom:6px;">Remark (mandatory, applies to all updated parts) <span style="color:#ef4444;">*</span></label>'
@@ -11822,13 +11827,89 @@ function downloadBulkPriceTemplate(){
   XLSX.utils.book_append_sheet(wb,ws,'Price Update');
   XLSX.writeFile(wb,'bulk_price_update_template.xlsx');
 }
+// ---- PDF price list reader (Canon "Service Parts Price List") ----
+// Reads the text layer of the PDF with pdf.js (loaded on demand), groups text into table rows by
+// position, and pulls: Item Code, DTP, MRP. Works for 200+ page lists. Scanned/image PDFs have no
+// text layer and cannot be read.
+function _loadPdfJs(){
+  if(window.pdfjsLib)return Promise.resolve(window.pdfjsLib);
+  return new Promise(function(res,rej){
+    var sc=document.createElement('script');
+    sc.src='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    sc.onload=function(){try{window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';}catch(e){}res(window.pdfjsLib);};
+    sc.onerror=function(){rej(new Error('PDF reader load na thayu — internet check karo'));};
+    document.head.appendChild(sc);
+  });
+}
+var _PRICE_ROW_RE=/^([A-Z0-9]{2,6}-[A-Z0-9]{3,8}(?:-[A-Z0-9]{1,4})?)\s+(.*?)\s+(\d[\d,]*(?:\.\d+)?)\s+(\d[\d,]*(?:\.\d+)?)(?:\s+\d{4,8})?(?:\s+GST\s*\d+\s*%?)?\s*$/i;
+function _priceRowFromLine(line){
+  var m=_PRICE_ROW_RE.exec(line.replace(/\s+/g,' ').trim());
+  if(!m)return null;
+  var dtp=parseFloat(m[3].replace(/,/g,'')),mrp=parseFloat(m[4].replace(/,/g,''));
+  if(isNaN(dtp)||isNaN(mrp))return null;
+  return {'Part Code':m[1].toUpperCase(),'Description':m[2],'New DTP Price':dtp,'New MRP':mrp};
+}
+async function _parsePriceListPdf(buf,onProgress){
+  var lib=await _loadPdfJs();
+  var pdf=await lib.getDocument({data:buf}).promise;
+  var rows=[],textChars=0;
+  for(var pn=1;pn<=pdf.numPages;pn++){
+    var page=await pdf.getPage(pn);
+    var tc=await page.getTextContent();
+    var items=tc.items.filter(function(i){return i.str&&i.str.trim();});
+    textChars+=items.length;
+    // group into lines by Y (tolerance 3), order by X
+    var lines=[];
+    items.sort(function(a,b){return b.transform[5]-a.transform[5]||a.transform[4]-b.transform[4];});
+    items.forEach(function(it){
+      var y=it.transform[5],ln=null;
+      for(var k=lines.length-1;k>=0&&k>=lines.length-4;k--){if(Math.abs(lines[k].y-y)<=3){ln=lines[k];break;}}
+      if(!ln){ln={y:y,parts:[]};lines.push(ln);}
+      ln.parts.push({x:it.transform[4],t:it.str});
+    });
+    lines.forEach(function(ln){
+      ln.parts.sort(function(a,b){return a.x-b.x;});
+      var r=_priceRowFromLine(ln.parts.map(function(p){return p.t;}).join(' '));
+      if(r)rows.push(r);
+    });
+    if(onProgress&&(pn%5===0||pn===pdf.numPages))onProgress(pn,pdf.numPages,rows.length);
+    if(pn%10===0)await new Promise(function(r){setTimeout(r,0);});
+  }
+  return {rows:rows,pages:pdf.numPages,hasText:textChars>0};
+}
 function uploadBulkPriceFile(input){
   var file=input.files&&input.files[0];if(!file)return;
+  var isPdf=/\.pdf$/i.test(file.name)||file.type==='application/pdf';
+  if(isPdf){
+    var sumEl0=document.getElementById('bulk-price-summary');
+    var prog=function(msg){if(sumEl0)sumEl0.innerHTML='<div style="font-size:13px;font-weight:600;color:#c2410c;margin-bottom:10px;">⏳ '+msg+'</div>';};
+    prog('PDF vanchi rahyo chhu…');
+    var rd=new FileReader();
+    rd.onload=async function(e){
+      try{
+        var res=await _parsePriceListPdf(e.target.result,function(p,n,c){prog('Page '+p+' / '+n+' — '+c+' items malya');});
+        if(!res.hasText){alert('❌ Aa PDF ma text nathi (scanned/photo PDF lage chhe). Canon pase thi Excel version mangavo ke text-vali PDF vapro.');if(sumEl0)sumEl0.innerHTML='';return;}
+        if(!res.rows.length){alert('❌ PDF ma Item Code / DTP / MRP vali rows na malli. Columns no order: Item Code, Description, DTP, MRP hovo joiye.');if(sumEl0)sumEl0.innerHTML='';return;}
+        _processBulkPriceData(res.rows,{pdfPages:res.pages});
+      }catch(err){alert('PDF vanchvama error: '+err.message);if(sumEl0)sumEl0.innerHTML='';}
+      input.value='';
+    };
+    rd.readAsArrayBuffer(file);
+    return;
+  }
   var reader=new FileReader();
   reader.onload=function(e){
     try{
       var wb=XLSX.read(e.target.result,{type:'binary'});
       var data=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+      _processBulkPriceData(data,{});
+    }catch(err){alert('Could not read this file: '+err.message);}
+    input.value='';
+  };
+  reader.readAsBinaryString(file);
+}
+function _processBulkPriceData(data,opts){
+  try{
       // Map lookup instead of .find() per row — a 20,000-row price list
       // against a ~2,000-item inventory would otherwise be ~40 million
       // comparisons; this makes it instant regardless of file size.
@@ -11852,7 +11933,7 @@ function uploadBulkPriceFile(input){
       if(sumEl)sumEl.innerHTML='<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px;">'
         +'<div style="background:#f0fdf4;border-radius:8px;padding:8px 14px;font-size:13px;"><b style="color:#15803d;">'+matched.length+'</b> matched — will be updated</div>'
         +'<div style="background:#fef2f2;border-radius:8px;padding:8px 14px;font-size:13px;"><b style="color:#dc2626;">'+notFoundCount+'</b> not in our inventory — ignored</div>'
-        +'<div style="background:#eff6ff;border-radius:8px;padding:8px 14px;font-size:13px;"><b style="color:#1d4ed8;">'+data.length+'</b> rows in the file</div>'
+        +'<div style="background:#eff6ff;border-radius:8px;padding:8px 14px;font-size:13px;"><b style="color:#1d4ed8;">'+data.length+'</b> '+(opts&&opts.pdfPages?'rows read from PDF ('+opts.pdfPages+' pages)':'rows in the file')+'</div>'
         +'</div>';
       var prevEl=document.getElementById('bulk-price-preview');
       if(prevEl){
@@ -11868,10 +11949,7 @@ function uploadBulkPriceFile(input){
       }
       var applyBtn=document.getElementById('bulk-price-apply-btn');
       if(applyBtn)applyBtn.disabled=!matched.length;
-    }catch(err){alert('Could not read this file: '+err.message);}
-    input.value='';
-  };
-  reader.readAsBinaryString(file);
+  }catch(err){alert('Could not read this file: '+err.message);}
 }
 // Small concurrency-limited runner — thousands of individual PATCH requests
 // run sequentially would take far too long (network round-trip per row),
