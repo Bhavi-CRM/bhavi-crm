@@ -29868,7 +29868,7 @@ function openCropper(src,done){
   var old=document.getElementById('crop-ov');if(old)old.remove();
   var ov=document.createElement('div');ov.id='crop-ov';
   ov.style.cssText='position:fixed;inset:0;background:rgba(15,23,42,.94);z-index:200000;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px;';
-  ov.innerHTML='<div style="color:#fff;font-size:13px;margin-bottom:8px;text-align:center;">✂️ Corners kheencho — faqat Job Sheet j rakho. <span style="opacity:.7">(andar kheencho = rect hilavo)</span></div>'
+  ov.innerHTML='<div style="color:#fff;font-size:13px;margin-bottom:8px;text-align:center;">✂️ Drag any <b>corner</b> or any <b>edge</b> — width and height are fully free. <span style="opacity:.7">(drag inside = move the box)</span></div>'
    +'<canvas id="crop-cv" style="touch-action:none;max-width:100%;border-radius:6px;background:#000;"></canvas>'
    +'<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;justify-content:center;">'
    +'<button id="crop-rot" type="button" class="btn btn-outline btn-sm" style="background:#fff;">↻ Rotate</button>'
@@ -29895,11 +29895,20 @@ function openCropper(src,done){
     for(var i=1;i<3;i++){ctx.beginPath();ctx.moveTo(r.x+r.w*i/3,r.y);ctx.lineTo(r.x+r.w*i/3,r.y+r.h);ctx.moveTo(r.x,r.y+r.h*i/3);ctx.lineTo(r.x+r.w,r.y+r.h*i/3);ctx.stroke();}
     ctx.fillStyle='#22d3ee';
     [[r.x,r.y],[r.x+r.w,r.y],[r.x,r.y+r.h],[r.x+r.w,r.y+r.h]].forEach(function(c){ctx.beginPath();ctx.arc(c[0],c[1],11,0,7);ctx.fill();});
+    // edge handles — each moves ONLY its own side (free size: width and height are independent)
+    ctx.fillStyle='#fbbf24';
+    [[r.x+r.w/2,r.y,22,8],[r.x+r.w/2,r.y+r.h,22,8],[r.x,r.y+r.h/2,8,22],[r.x+r.w,r.y+r.h/2,8,22]].forEach(function(e){
+      ctx.beginPath();ctx.roundRect?ctx.roundRect(e[0]-e[2]/2,e[1]-e[3]/2,e[2],e[3],4):ctx.rect(e[0]-e[2]/2,e[1]-e[3]/2,e[2],e[3]);ctx.fill();});
   }
   function pt(e){var b=cv.getBoundingClientRect();return{x:(e.clientX-b.left)*dw/b.width,y:(e.clientY-b.top)*dh/b.height};}
   cv.addEventListener('pointerdown',function(e){
     var p=pt(e),cs=[['tl',r.x,r.y],['tr',r.x+r.w,r.y],['bl',r.x,r.y+r.h],['br',r.x+r.w,r.y+r.h]],hit=null;
     cs.forEach(function(c){if(Math.abs(p.x-c[1])<=H&&Math.abs(p.y-c[2])<=H&&!hit)hit=c[0];});
+    if(!hit){ // single-side drag: close to an edge line (anywhere along it)
+      var B=18,inX=p.x>r.x-B&&p.x<r.x+r.w+B,inY=p.y>r.y-B&&p.y<r.y+r.h+B,best=null,bd=B+1;
+      [['t',Math.abs(p.y-r.y),inX],['b',Math.abs(p.y-(r.y+r.h)),inX],['l',Math.abs(p.x-r.x),inY],['r',Math.abs(p.x-(r.x+r.w)),inY]].forEach(function(e){if(e[2]&&e[1]<bd){bd=e[1];best=e[0];}});
+      if(best)hit='e'+best;
+    }
     if(!hit&&p.x>r.x&&p.x<r.x+r.w&&p.y>r.y&&p.y<r.y+r.h)hit='move';
     if(hit){drag={m:hit,p:p,r:Object.assign({},r)};cv.setPointerCapture(e.pointerId);e.preventDefault();}
   });
@@ -29907,7 +29916,14 @@ function openCropper(src,done){
     if(!drag)return;var p=pt(e),dx=p.x-drag.p.x,dy=p.y-drag.p.y,o=drag.r,m=drag.m,MIN=40;
     var x1=o.x,y1=o.y,x2=o.x+o.w,y2=o.y+o.h;
     if(m==='move'){var nx=Math.max(0,Math.min(dw-o.w,o.x+dx)),ny=Math.max(0,Math.min(dh-o.h,o.y+dy));r={x:nx,y:ny,w:o.w,h:o.h};}
-    else{
+    else if(m.charAt(0)==='e'){
+      var sd=m.charAt(1);
+      if(sd==='l')x1=Math.max(0,Math.min(x2-MIN,o.x+dx));
+      else if(sd==='r')x2=Math.min(dw,Math.max(x1+MIN,o.x+o.w+dx));
+      else if(sd==='t')y1=Math.max(0,Math.min(y2-MIN,o.y+dy));
+      else y2=Math.min(dh,Math.max(y1+MIN,o.y+o.h+dy));
+      r={x:x1,y:y1,w:x2-x1,h:y2-y1};
+    }else{
       if(m[1]==='l')x1=Math.max(0,Math.min(x2-MIN,o.x+dx));else x2=Math.min(dw,Math.max(x1+MIN,o.x+o.w+dx));
       if(m[0]==='t')y1=Math.max(0,Math.min(y2-MIN,o.y+dy));else y2=Math.min(dh,Math.max(y1+MIN,o.y+o.h+dy));
       r={x:x1,y:y1,w:x2-x1,h:y2-y1};
