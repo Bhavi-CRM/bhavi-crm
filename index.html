@@ -18471,7 +18471,7 @@ function addPaymentRow(){
     // first option (Cash) instead — a call actually paid by Cheque/Card
     // would show as Cash in the Daily Report. No default option now either,
     // so an unmatched mode is visibly blank instead of silently "Cash".
-    +'<option value="">— Select —</option><option value="Cash">💵 Cash</option><option value="Online">📱 Online</option><option value="Check">🏦 Cheque</option><option value="Card">💳 Card</option></select>'
+    +'<option value="">— Select —</option><option value="Cash">💵 Cash</option><option value="Online">📱 Online</option><option value="Check">🏦 Cheque</option><option value="Card">💳 Card</option><option value="Pending for Delivery">⏳ Pending for Delivery</option></select>'
     +'<button onclick="this.parentElement.remove();updatePaymentTotal();" style="background:var(--danger);color:#fff;border:none;border-radius:8px;padding:7px 10px;cursor:pointer;font-size:13px;">✕</button>';
   pr.appendChild(div);
 }
@@ -18645,6 +18645,9 @@ async function drAutoFillCalls(){
           if(modeSel&&t.payment_mode){
             var okMode=Array.prototype.some.call(modeSel.options,function(o){return o.value===t.payment_mode;});
             if(okMode)modeSel.value=t.payment_mode;
+          }else if(modeSel&&!t.payment_mode&&t.status==='Pending for Delivery'){
+            // Carry In repaired but not yet delivered — payment will come at delivery
+            modeSel.value='Pending for Delivery';
           }
         });
         updatePaymentTotal();
@@ -18954,7 +18957,7 @@ function formatDailyReportWA(d){
     lines.push('💰 *PAYMENT COLLECTED*');
     lines.push('▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔');
     pmFiltered.forEach(function(p){
-      var modeIcon=p.mode==='Cash'?'💵':p.mode==='Online'?'📲':'🏦';
+      var modeIcon=p.mode==='Cash'?'💵':p.mode==='Online'?'📲':p.mode==='Pending for Delivery'?'⏳':'🏦';
       lines.push('  ▸ '+p.customer+' → *₹'+p.amount+'*  '+modeIcon+' '+p.mode);
     });
     lines.push('  ─────────────────────');
