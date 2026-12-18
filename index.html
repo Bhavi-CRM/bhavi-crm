@@ -8368,6 +8368,13 @@ quickStatusChange=async function(id,status){
 
 // ===== SE Call ID change (any user, any time, no approval) — history kept in timeline =====
 function _seKey(v){return v?String(v).split('/').pop().trim():'';}
+function _seNorm(v){return String(v||'').toUpperCase().replace(/\s+/g,'');}
+// Keep only movement rows that belong to this exact FULL SE Call ID. Legacy rows with no full ID
+// (old entries) are still accepted by their tracking digits, so nothing already logged is lost.
+function _seFilter(rows,full){
+  var f=_seNorm(full);if(!f||f.indexOf('/')===-1)return rows||[];
+  return (rows||[]).filter(function(r){var rf=_seNorm(r.se_call_id_full);return !rf||rf.indexOf('/')===-1||rf===f;});
+}
 function _seHistoryHtml(t){
   var tl=_csTl(t).filter(function(x){return x&&x.action==='SE Call ID Changed';});
   if(!tl.length)return '';
@@ -8427,6 +8434,91 @@ async function saveSeChange(id){
     if(btn){btn.disabled=false;btn.textContent='Save';}
     alert('Could not save. Please try again.\n'+(e&&e.message||''));
   }
+}
+
+// ===== Warranty Health: find stuck / unmatched warranty part entries =====
+function _whTickets(m){
+  var full=_seNorm(m.se_call_id_full),key=String(m.job_sheet||'');
+  return (allTickets||[]).filter(function(t){
+    if(t.id===key)return true;
+    var tf=_seNorm(t.se_call_id);if(!tf)return false;
+    if(full.indexOf('/')!==-1&&tf.indexOf('/')!==-1)return tf===full;
+    return _seKey(tf)===key;
+  });
+}
+function _whPart(pid){var p=(allInventory||[]).find(function(x){return x.id===pid;});return p?((p.part_code||p.item_name)+(p.item_name&&p.part_code?' — '+p.item_name:'')):'(part not in inventory)';}
+async function openWarrantyHealth(){
+  var ex=document.getElementById('modal-wh');if(ex)ex.remove();
+  var ov=document.createElement('div');ov.id='modal-wh';ov.className='modal-overlay';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:960px;width:96vw;max-height:90vh;display:flex;flex-direction:column;"><div class="modal-header"><h2>🩺 Warranty Health</h2><button class="close-btn" onclick="document.getElementById(\'modal-wh\').remove()">✕</button></div><div class="modal-body" id="wh-body" style="padding:14px;overflow:auto;"><div class="loading">Checking all warranty entries…</div></div></div>';
+  document.body.appendChild(ov);
+  try{
+    var mv=await sbAll('eng_movements','?warranty=eq.true&type=in.(USE,WARRANTY_DIRECT_IN,WARRANTY_RETURN)&order=created_at.desc');
+    var use=mv.filter(function(m){return m.type==='USE';});
+    var rets=mv.filter(function(m){return m.type==='WARRANTY_RETURN';});
+    var dirs=mv.filter(function(m){return m.type==='WARRANTY_DIRECT_IN';});
+    var pend=use.filter(function(m){return !m.warranty_status||m.warranty_status==='PENDING'||m.warranty_status==='PARTIAL';});
+    var now=Date.now();
+    var age=function(m){return Math.floor((now-new Date(m.created_at))/86400000);};
+    var G={noSe:[],resolved:[],noCall:[],dup:[],dirUnmatched:[],legacy:[]};
+    pend.forEach(function(m){
+      var tks=_whTickets(m);
+      if(/^BEA-/i.test(String(m.job_sheet||''))&&!_seNorm(m.se_call_id_full))G.noSe.push(m);
+      // returns already received for this exact SE ID + part but the entry is still pending
+      var got=_seFilter(rets.filter(function(r){return r.part_id===m.part_id&&r.job_sheet===m.job_sheet;}),m.se_call_id_full).reduce(function(a,r){return a+(r.qty||1);},0);
+      if(got>0)G.resolved.push({m:m,got:got});
+      else if(!tks.length&&!/^BEA-/i.test(String(m.job_sheet||'')))G.noCall.push(m);
+    });
+    var grp={};pend.forEach(function(m){var k=m.job_sheet+'|'+m.part_id;(grp[k]=grp[k]||[]).push(m);});
+    Object.keys(grp).forEach(function(k){if(grp[k].length>1)G.dup.push(grp[k]);});
+    dirs.filter(function(m){return m.warranty_status==='WITH_ENGINEER';}).forEach(function(m){
+      var tks=_whTickets(m);
+      if(!tks.length)G.dirUnmatched.push({m:m,why:'No call found in CRM for this SE ID'});
+      else if(tks.every(function(t){return isTicketClosed(t);}))G.dirUnmatched.push({m:m,why:'Call '+tks[0].id+' is closed but entry still "With Engineer"'});
+    });
+    G.legacy=pend.concat(dirs).filter(function(m){return _seNorm(m.se_call_id_full).indexOf('/')===-1;});
+    window._whData=G;
+    var sec=function(title,color,items,rowFn,action){
+      return '<div style="border:1.5px solid '+color+';border-radius:10px;margin-bottom:12px;overflow:hidden;"><div style="background:'+color+'22;padding:9px 12px;display:flex;justify-content:space-between;align-items:center;gap:8px;"><div style="font-weight:800;font-size:13px;">'+title+' <span style="background:'+color+';color:#fff;border-radius:99px;padding:1px 9px;font-size:11px;margin-left:6px;">'+items.length+'</span></div>'+(items.length&&action?action:'')+'</div>'
+        +(items.length?'<div style="max-height:200px;overflow:auto;">'+items.slice(0,80).map(rowFn).join('')+(items.length>80?'<div style="padding:6px 12px;font-size:11px;color:#6b7280;">…and '+(items.length-80)+' more</div>':'')+'</div>':'<div style="padding:10px 12px;font-size:12px;color:#059669;">✅ All clear</div>')+'</div>';
+    };
+    var row=function(m,extra){return '<div style="padding:6px 12px;border-top:1px solid #f1f5f9;font-size:12px;display:flex;justify-content:space-between;gap:10px;"><div><b style="color:#1d4ed8;">'+escHtml(m.se_call_id_full||m.job_sheet||'—')+'</b> · '+escHtml(_whPart(m.part_id))+' · Qty '+(m.qty||1)+' · '+escHtml(m.from_owner||'')+'</div><div style="color:#6b7280;white-space:nowrap;">'+age(m)+'d'+(extra?' · '+extra:'')+'</div></div>';};
+    var html='<div style="font-size:12px;color:#374151;margin-bottom:10px;">Checked <b>'+mv.length+'</b> warranty entries ('+pend.length+' pending). Fix buttons only change tracking status — <b>stock is never changed</b> here.</div>';
+    html+=sec('✅ Already returned by company, but still showing Pending','#059669',G.resolved,function(x){return row(x.m,'received '+x.got+' of '+(x.m.qty||1));},'<button class="btn btn-sm btn-primary" onclick="whFixResolved()">Mark these Received</button>');
+    html+=sec('🔖 Entries without full SE Call ID (matched by last digits only)','#d97706',G.legacy,function(m){return row(m,m.type==='USE'?'Used':'Direct');},'<button class="btn btn-sm btn-primary" onclick="whFillFullIds()">Fill full SE ID automatically</button>');
+    html+=sec('⚠️ Used under a call with NO SE Call ID (tracked by ticket ID)','#dc2626',G.noSe,function(m){var t=(allTickets||[]).find(function(x){return x.id===m.job_sheet;});return row(m,t?'<a href="#" onclick="document.getElementById(\'modal-wh\').remove();viewTicket(\''+t.id+'\');return false;">open call → add SE ID</a>':'');},'');
+    html+=sec('❓ Pending, but no call with this SE ID exists in CRM','#7c3aed',G.noCall,function(m){return row(m,'');},'');
+    html+=sec('🔁 Duplicate pending entries (same SE ID + part)','#0891b2',G.dup,function(g){return row(g[0],g.length+' entries');},'');
+    html+=sec('📦 Part received from company but not settled','#be185d',G.dirUnmatched,function(x){return row(x.m,escHtml(x.why));},'');
+    document.getElementById('wh-body').innerHTML=html;
+  }catch(e){document.getElementById('wh-body').innerHTML='<p style="color:#dc2626;">Error: '+escHtml(e.message||String(e))+'</p>';}
+}
+async function whFixResolved(){
+  var G=window._whData;if(!G||!G.resolved.length)return;
+  if(!confirm('Mark '+G.resolved.length+' entries as Received?\n\nThe company already returned these parts (matching SE ID + part). Stock is not changed.'))return;
+  var n=0;
+  for(var i=0;i<G.resolved.length;i++){
+    var x=G.resolved[i],m=x.m,full=x.got>=(m.qty||1);
+    var patch={warranty_status:full?'RECEIVED':'PARTIAL',warranty_received_qty:Math.min(x.got,m.qty||1)};
+    if(full)patch.warranty_received_at=new Date().toISOString();
+    try{await sb('eng_movements','PATCH',patch,'?id=eq.'+m.id);n++;}catch(e){}
+  }
+  alert('✅ '+n+' entries updated.');
+  openWarrantyHealth();if(typeof renderWarrantyPending==='function')renderWarrantyPending();
+}
+async function whFillFullIds(){
+  var G=window._whData;if(!G||!G.legacy.length)return;
+  var n=0,skip=0;
+  for(var i=0;i<G.legacy.length;i++){
+    var m=G.legacy[i],full='';
+    var tks=_whTickets(m).filter(function(t){return (t.se_call_id||'').indexOf('/')!==-1;});
+    if(tks.length===1)full=_seNorm(tks[0].se_call_id);
+    else{var mt=String(m.notes||'').match(/SE:\s*([A-Za-z]+\/\S+)/);if(mt)full=_seNorm(mt[1]);}
+    if(!full){skip++;continue;}
+    try{await sb('eng_movements','PATCH',{se_call_id_full:full},'?id=eq.'+m.id);n++;}catch(e){skip++;}
+  }
+  alert('✅ Full SE ID filled on '+n+' entries.'+(skip?'\n'+skip+' could not be matched to a single call and were left as they are.':''));
+  openWarrantyHealth();
 }
 
 function showForceStatusRemarkModal(id,t,newStatus){
@@ -9798,6 +9890,17 @@ async function saveEngUpdate(){
     if(!mRem){alert('⚠️ Please provide a reason for the manual time change.\n(Time In or Time Out was edited manually)');document.getElementById('manual-time-remark')?.focus();return;}
   }
 
+  // Warranty / Warranty Repeat / AMC: if ANY part was used, the Canon SE Call ID is compulsory
+  // (it is the only key to track the part back from the company). No part used → not required.
+  if(['Closed','Repaired','Resolved By Phone','Pending for Delivery'].includes(status)&&['Warranty','Warranty Repeat','AMC'].includes(t.call_type||'')){
+    const _usedW=(currentSpares||[]).filter(function(s){return s.code&&!s.requested;});
+    const _seV=(document.getElementById('upd-se-call-id')?.value||t.se_call_id||'').trim();
+    if(_usedW.length&&!_seV){
+      alert('⚠️ SE Call ID is required.\n\nThis warranty call used a part, so the Canon SE Call ID must be entered. It is needed to track the part until the company sends it back.');
+      document.getElementById('upd-se-call-id')?.focus();return;
+    }
+  }
+
   // A call must never be allowed to Close/Repair while any part is still
   // sitting at requested:true (i.e. an estimate the customer never actually
   // approved) — every Revenue report, Invoice, and Job Sheet in this app
@@ -10071,12 +10174,12 @@ async function _doSaveEngUpdate(data,id,tl,origStatus,currentSpares,isManualTime
               // fresh PENDING entry — it would falsely show as awaiting Canon return
               // when Canon already sent it. The separate AUTO-COMPLETE block just below
               // still marks that WITH_ENGINEER entry RECEIVED as normal.
-              const directIssue=await sb('eng_movements','GET',null,
-                '?type=eq.WARRANTY_DIRECT_IN&warranty=eq.true&job_sheet=eq.'+encodeURIComponent(trackId)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]);
+              const directIssue=_seFilter(await sb('eng_movements','GET',null,
+                '?type=eq.WARRANTY_DIRECT_IN&warranty=eq.true&job_sheet=eq.'+encodeURIComponent(trackId)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]),seCallIdRaw);
               if(directIssue&&directIssue.length){continue;}
               // Check if already logged for this SE call+part (check by trackId+partId)
-              const existing=await sb('eng_movements','GET',null,
-                '?type=eq.USE&warranty=eq.true&job_sheet=eq.'+encodeURIComponent(trackId)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]);
+              const existing=_seFilter(await sb('eng_movements','GET',null,
+                '?type=eq.USE&warranty=eq.true&job_sheet=eq.'+encodeURIComponent(trackId)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]),seCallIdRaw);
               if(!existing||!existing.length){
                 // Canon can send the replacement BEFORE the engineer's actual
                 // usage ever gets logged here (e.g. an admin ran Direct
@@ -10085,8 +10188,8 @@ async function _doSaveEngUpdate(data,id,tl,origStatus,currentSpares,isManualTime
                 // to PENDING would then sit on Warranty Pending forever with
                 // no future event left to ever mark it Received. Check for
                 // that upfront and log it already-settled instead.
-                const priorReturns=await sb('eng_movements','GET',null,
-                  '?type=eq.WARRANTY_RETURN&job_sheet=eq.'+encodeURIComponent(trackId)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]);
+                const priorReturns=_seFilter(await sb('eng_movements','GET',null,
+                  '?type=eq.WARRANTY_RETURN&job_sheet=eq.'+encodeURIComponent(trackId)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]),seCallIdRaw);
                 const priorReceivedQty=(priorReturns||[]).reduce((a,m)=>a+(m.qty||1),0);
                 const usedQtyNow=s.qty||1;
                 const initStatus=priorReceivedQty>=usedQtyNow?'RECEIVED':priorReceivedQty>0?'PARTIAL':'PENDING';
@@ -10098,6 +10201,7 @@ async function _doSaveEngUpdate(data,id,tl,origStatus,currentSpares,isManualTime
                     from_owner:currentUser.name||currentUser.user_id,
                     to_owner:null,
                     job_sheet:trackId,
+                    se_call_id_full:seCallIdRaw||null,
                     warranty:true,
                     warranty_status:initStatus,
                     warranty_received_qty:priorReceivedQty>0?Math.min(priorReceivedQty,usedQtyNow):undefined,
@@ -10123,7 +10227,7 @@ async function _doSaveEngUpdate(data,id,tl,origStatus,currentSpares,isManualTime
         try{
           const withEng=await sb('eng_movements','GET',null,
             '?type=eq.WARRANTY_DIRECT_IN&warranty=eq.true&warranty_status=eq.WITH_ENGINEER&job_sheet=eq.'+encodeURIComponent(seTrackKey));
-          for(const we of (withEng||[])){
+          for(const we of _seFilter(withEng||[],seCallIdRaw)){
             await sb('eng_movements','PATCH',{
               warranty_status:'RECEIVED',
               warranty_received_at:new Date().toISOString(),
@@ -14072,7 +14176,11 @@ async function renderWarrantyPending(showAll){
           // Check if already tracked in eng_movements (USE/DIRECT_IN) or already returned
           var trackKey=t.se_call_id?(t.se_call_id.split('/').pop().trim()):'';
           var matchesPart=function(m){return m.part_id&&allInventory.find(function(x){return x.id===m.part_id&&(x.part_code===s.code||x.item_name===s.name);});};
-          var matchesJob=function(m){return m.job_sheet===trackKey||m.job_sheet===t.id||m.se_call_id_full===t.se_call_id;};
+          var matchesJob=function(m){
+            var mF=_seNorm(m.se_call_id_full),tF=_seNorm(t.se_call_id);
+            if(mF.indexOf('/')!==-1&&tF.indexOf('/')!==-1)return mF===tF; // both full IDs: exact match only
+            return m.job_sheet===trackKey||m.job_sheet===t.id||m.se_call_id_full===t.se_call_id;
+          };
           var alreadyTracked=used.some(function(m){return matchesJob(m)&&matchesPart(m);});
           var alreadyReturned=!showAll&&returned.some(function(m){return matchesJob(m)&&matchesPart(m);});
           if(!alreadyTracked && !alreadyReturned){
@@ -14109,7 +14217,7 @@ async function renderWarrantyPending(showAll){
       const usedDate=new Date(m.created_at);
       const diffDays=Math.floor((today-usedDate)/(1000*60*60*24));
       const status=m.warranty_status||'PENDING';
-      const isOverdue=(status==='PENDING'||status==='PARTIAL'||status==='WITH_ENGINEER')&&diffDays>=7;
+      const isOverdue=(status==='PENDING'||status==='PARTIAL')&&diffDays>=7; // With Engineer = part already received, not overdue
       const receivedQty=m.warranty_received_qty||0;
       const remainingQty=m.qty-(receivedQty);
       const qtyDisplay=status==='PARTIAL'
@@ -14176,6 +14284,7 @@ async function renderWarrantyPending(showAll){
       +(showAll
         ?'<button onclick="renderWarrantyPending(false)" class="btn btn-sm" style="background:#f1f5f9;color:#334155;white-space:nowrap;">⏳ Pending Only</button>'
         :'<button onclick="renderWarrantyPending(true)" class="btn btn-sm" style="background:#f1f5f9;color:#334155;white-space:nowrap;">📋 Show All History</button>')
+      +' <button onclick="openWarrantyHealth()" class="btn btn-sm" style="background:#ecfdf5;color:#047857;border:1px solid #6ee7b7;white-space:nowrap;">🩺 Warranty Health</button>'
       +'</div></div>'
       +(overdue>0?'<div style="background:#fef2f2;border:1.5px solid #fca5a5;border-radius:10px;padding:12px 16px;margin-bottom:14px;font-size:13px;color:#dc2626;font-weight:600;">🚨 '+overdue+' warranty part(s) overdue — not received from company within 7 days. Check and follow up.</div>':'')
       +'<div class="card" style="padding:0;overflow:auto;">'
@@ -14554,19 +14663,25 @@ async function saveDirectWarrantyIssue(){
       return;
     }
 
-    if(matchTkt&&isTicketClosed(matchTkt)){
-      // ── CASE 1: The call already closed (part was used and a Warranty
+    let _orphanUse=[];
+    if(!matchTkt){
+      try{
+        _orphanUse=_seFilter(await sb('eng_movements','GET',null,'?type=eq.USE&warranty=eq.true&job_sheet=eq.'+encodeURIComponent(trackKey)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]),jobSheetRaw).filter(m=>['PENDING','PARTIAL'].includes(m.warranty_status));
+      }catch(_oe){_orphanUse=[];}
+    }
+    if((matchTkt&&isTicketClosed(matchTkt))||_orphanUse.length){
+      // ── CASE 1 (also: no call found in CRM but a pending USE entry exists for this SE ID + part): The call already closed (part was used and a Warranty
       // Pending entry was created back then) — this Canon part physically
       // arriving now is a RETURN, not a fresh issue. Same effect as the
       // Warranty Return tool: add it back to company stock and clear the
       // matching pending entry. No engineer bag, no ticket status change —
       // the call is already done.
-      const dupCheck=await sb('eng_movements','GET',null,'?type=eq.WARRANTY_RETURN&warranty=eq.true&job_sheet=eq.'+encodeURIComponent(trackKey)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]);
+      const dupCheck=_seFilter(await sb('eng_movements','GET',null,'?type=eq.WARRANTY_RETURN&warranty=eq.true&job_sheet=eq.'+encodeURIComponent(trackKey)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]),jobSheetRaw);
       if(dupCheck&&dupCheck.length&&!confirm('A warranty return entry already exists for this SE Call ID + part.\n\nAdd another return entry anyway?'))return;
       await invQtyAdjust(partId,qty);
       await sb('eng_movements','POST',{type:'WARRANTY_RETURN',part_id:partId,qty,from_owner:'COMPANY',to_owner:'MAIN',job_sheet:trackKey,se_call_id_full:jobSheetRaw,warranty:true,notes:notes||'Via Direct Warranty Issue — call already closed',created_by:currentUser?.name||'Admin'});
-      const useEntries=await sb('eng_movements','GET',null,'?type=eq.USE&warranty=eq.true&job_sheet=eq.'+encodeURIComponent(trackKey)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]);
-      const retEntries=await sb('eng_movements','GET',null,'?type=eq.WARRANTY_RETURN&job_sheet=eq.'+encodeURIComponent(trackKey)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]);
+      const useEntries=_seFilter(await sb('eng_movements','GET',null,'?type=eq.USE&warranty=eq.true&job_sheet=eq.'+encodeURIComponent(trackKey)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]),jobSheetRaw);
+      const retEntries=_seFilter(await sb('eng_movements','GET',null,'?type=eq.WARRANTY_RETURN&job_sheet=eq.'+encodeURIComponent(trackKey)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]),jobSheetRaw);
       const usedQty=(useEntries||[]).reduce((a,m)=>a+(m.qty||1),0);
       const totalReceived=(retEntries||[]).reduce((a,m)=>a+(m.qty||1),0);
       const pendingUse=(useEntries||[]).filter(m=>['PENDING','PARTIAL'].includes(m.warranty_status));
@@ -14589,14 +14704,14 @@ async function saveDirectWarrantyIssue(){
       }
       closeModal('modal-direct-warranty-issue');
       renderEngParts('warranty-pending');
-      showToastWI(extraQty>0?'✅ Call '+matchTkt.id+' already closed — '+usedQty+' matched & marked Received, '+extraQty+' extra added to Warranty Stock pool.':'✅ Call '+matchTkt.id+' was already closed — part marked Received in Warranty Returns, stock added back.');
+      showToastWI(extraQty>0?'✅ '+(matchTkt?'Call '+matchTkt.id+' already closed':'SE '+trackKey)+' — '+usedQty+' matched & marked Received, '+extraQty+' extra added to Warranty Stock pool.':'✅ '+(matchTkt?'Call '+matchTkt.id+' was already closed':'SE '+trackKey+' matched to a pending warranty entry')+' — part marked Received in Warranty Returns, stock added back.');
       return;
     }
 
     // ── CASE 2 (matched, still open) / CASE 3 (no matching call found yet) ──
     // Check duplicate WITH_ENGINEER issue
-    const existing=await sb('eng_movements','GET',null,
-      '?type=eq.WARRANTY_DIRECT_IN&warranty=eq.true&job_sheet=eq.'+encodeURIComponent(trackKey)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]);
+    const existing=_seFilter(await sb('eng_movements','GET',null,
+      '?type=eq.WARRANTY_DIRECT_IN&warranty=eq.true&job_sheet=eq.'+encodeURIComponent(trackKey)+'&part_id=eq.'+encodeURIComponent(partId)).catch(()=>[]),jobSheetRaw);
     if(existing&&existing.length){
       if(!confirm('A warranty entry already exists for this SE Call ID + Part. Add another entry?'))return;
     }
