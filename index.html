@@ -5883,7 +5883,7 @@ function filterTickets(keepPage){
     const mQ=!q||[t.id,t.cname,t.serial,t.model,t.mobile,t.alt_mobile,t.assigned_name,t.city,t.se_call_id].some(v=>(v||'').toLowerCase().includes(q))
       ||(_qn.length>=4&&((t.se_call_id||'').toLowerCase().replace(/[^a-z0-9]/g,'').includes(_qn)));
     const mBrand=!brand||t.brand_name?.toLowerCase().includes(brand.toLowerCase());
-    const mOpen=showAll||!TERMINAL_TICKET_STATUSES.includes(t.status);
+    const mOpen=showAll||(!TERMINAL_TICKET_STATUSES.includes(t.status)&&t.status!=='Sent to MSC');
     const isNW=t.call_type==='Non-Warranty'||t.call_type==='Non-Warranty Repeat';
     const mInv=!inv||(inv==='pending'&&isNW&&INVOICE_ELIGIBLE_STATUSES.includes(t.status)&&!t.invoice_done)||(inv==='done'&&isNW&&INVOICE_ELIGIBLE_STATUSES.includes(t.status)&&t.invoice_done);
     const mProblem=!problem||(t.problem||'').toLowerCase().includes(problem.toLowerCase());
@@ -5893,7 +5893,11 @@ function filterTickets(keepPage){
   });
   const pageInfo=_ticketPageSlice(f);
   document.getElementById('ticket-tbody').innerHTML=pageInfo.slice.map(t=>ticketRow(t)).join('')||'<tr><td colspan="12" style="text-align:center;padding:20px;color:var(--text-muted);">No results</td></tr>';
-  const pagerEl=document.getElementById('ticket-pager');if(pagerEl)pagerEl.innerHTML=ticketPagerHtml(pageInfo);
+  const pagerEl=document.getElementById('ticket-pager');
+  if(pagerEl){
+    const _mscHidden=showAll?0:allTickets.filter(t=>t.status==='Sent to MSC').length;
+    pagerEl.innerHTML=(_mscHidden?'<div style="font-size:12px;color:#6b7280;margin-bottom:6px;cursor:pointer;" onclick="var e=document.getElementById(\'ticket-status-filter\');if(e){e.value=\'Sent to MSC\';filterTickets();}">📦 '+_mscHidden+' call(s) sent to MSC are hidden. <u>Click to view</u></div>':'')+ticketPagerHtml(pageInfo);
+  }
 }
 async function exportFilteredTickets(){
   const q=(document.getElementById('ticket-search')?.value||'').toLowerCase();
@@ -8288,6 +8292,78 @@ async function quickStatusChange(id,status){
   closeModal('modal-ticket');
   if(currentPage==='tickets')renderTickets();else renderDashboard();
 }
+
+// ===== Delivery: ask for SE Call ID (if missing) + WhatsApp thank-you with Google review link =====
+const _GOOGLE_REVIEW_URL='https://g.page/r/CSwQRPzeSL8QEAE/review';
+function _askSeBeforeDelivery(t){
+  return new Promise(function(resolve){
+    var ex=document.getElementById('modal-se-ask');if(ex)ex.remove();
+    var ov=document.createElement('div');ov.id='modal-se-ask';ov.className='modal-overlay';
+    ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:420px;"><div class="modal-header"><h2>🔖 SE Call ID</h2><button class="close-btn" id="se-x">✕</button></div>'
+     +'<div class="modal-body" style="padding:16px;display:flex;flex-direction:column;gap:10px;"><div style="font-size:13px;">This call has no SE Call ID. If you have it, please enter it before delivery so the records stay complete.</div>'
+     +'<div style="font-size:12px;color:#374151;"><b>'+escHtml(t.id)+'</b> — '+escHtml(t.cname||'')+'</div>'
+     +'<input type="text" id="se-ask-input" placeholder="e.g. CSP/20260618/123456" style="width:100%;border:1.5px solid #f59e0b;border-radius:8px;padding:9px 12px;font-size:14px;text-transform:uppercase;font-weight:600;"></div>'
+     +'<div class="modal-footer" style="display:flex;gap:8px"><button class="btn btn-outline" id="se-cancel">Cancel</button><button class="btn btn-outline" id="se-skip">Skip</button><button class="btn btn-primary" id="se-save">Save &amp; Continue</button></div></div>';
+    document.body.appendChild(ov);
+    var done=function(v){ov.remove();resolve(v);};
+    document.getElementById('se-x').onclick=document.getElementById('se-cancel').onclick=function(){done(null);};
+    document.getElementById('se-skip').onclick=function(){done('skip');};
+    document.getElementById('se-save').onclick=async function(){
+      var v=document.getElementById('se-ask-input').value.trim().toUpperCase();
+      if(!v){alert('Please enter the SE Call ID, or press Skip.');return;}
+      try{
+        var tl=[...(await _freshTimeline(t.id,t)),{action:'SE Call ID Updated',by:currentUser.name,at:new Date().toISOString(),note:'Added at delivery: '+v}];
+        await sb('tickets','PATCH',{se_call_id:v,timeline:tl,updated_at:new Date().toISOString()},'?id=eq.'+encodeURIComponent(t.id));
+        t.se_call_id=v;
+        var lt=allTickets.find(function(x){return x.id===t.id;});if(lt)lt.se_call_id=v;
+        done('saved');
+      }catch(e){alert('Could not save the SE Call ID. Please try again.\n'+(e&&e.message||''));}
+    };
+    setTimeout(function(){var i=document.getElementById('se-ask-input');if(i)i.focus();},100);
+  });
+}
+function _deliveredWaMessage(t){
+  return 'Dear '+(t.cname||'Customer')+',\n\nYour '+(t.model||'product')+' (Ticket '+t.id+') has been delivered. Thank you for choosing Bhavi Electronics & Automation.\n\nWe would be grateful if you could take a moment to share your feedback by rating us on Google:\n'+_GOOGLE_REVIEW_URL+'\n\nFor any assistance, please call 079-26306293/94 or +91 9574004969.';
+}
+function openDeliveredWhatsApp(t){
+  var ex=document.getElementById('modal-deliv-wa');if(ex)ex.remove();
+  var mob=String(t.mobile||'').replace(/\D/g,'').slice(-10);
+  var msg=_deliveredWaMessage(t);
+  var ov=document.createElement('div');ov.id='modal-deliv-wa';ov.className='modal-overlay';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:420px;"><div class="modal-header"><h2>✅ Delivered</h2><button class="close-btn" onclick="document.getElementById(\'modal-deliv-wa\').remove()">✕</button></div><div class="modal-body" style="padding:16px;display:flex;flex-direction:column;gap:10px;">'
+   +'<div style="font-size:13px;">Send a thank-you message with the Google review link to <b>'+escHtml(t.cname||'')+'</b>?</div>'
+   +'<div style="background:#f3f4f6;border-radius:8px;padding:10px;font-size:12px;white-space:pre-wrap;max-height:180px;overflow:auto;">'+escHtml(msg)+'</div>'
+   +(mob?'<a class="btn btn-primary" target="_blank" rel="noopener" onclick="setTimeout(function(){document.getElementById(\'modal-deliv-wa\').remove();},300)" href="https://wa.me/91'+mob+'?text='+encodeURIComponent(msg)+'" style="text-align:center;text-decoration:none;background:#16a34a;border-color:#16a34a">📲 Send on WhatsApp</a>':'<div style="font-size:12px;color:#b45309">No mobile number on this call.</div>')
+   +'<button class="btn btn-outline" onclick="document.getElementById(\'modal-deliv-wa\').remove()">Skip</button></div></div>';
+  document.body.appendChild(ov);
+}
+function _watchDelivered(id){
+  var n=0;
+  var iv=setInterval(async function(){
+    n++;if(n>40){clearInterval(iv);return;}
+    try{
+      var t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];
+      if(t&&t.status==='Delivered'){clearInterval(iv);openDeliveredWhatsApp(t);}
+    }catch(e){}
+  },3000);
+}
+const _origQuickStatusChange=quickStatusChange;
+quickStatusChange=async function(id,status){
+  if(status==='Delivered'){
+    try{
+      var t0=(allTickets||[]).find(function(x){return x.id===id;});
+      if(t0&&t0.status!=='Delivered'){
+        if(!t0.se_call_id&&t0.wc_type==='CSP'&&!_isFujifilmTicket(t0)){
+          var r=await _askSeBeforeDelivery(t0);
+          if(r===null)return;
+        }
+        _watchDelivered(id);
+      }
+    }catch(e){}
+  }
+  return _origQuickStatusChange.apply(this,arguments);
+};
+
 function showForceStatusRemarkModal(id,t,newStatus){
   var ex=document.getElementById('force-status-modal');if(ex)ex.remove();
   var overlay=document.createElement('div');
@@ -16656,6 +16732,8 @@ function _csEligible(t){return !!(t&&t.service_type==='On Site'&&t.call_type&&St
 function _csTl(t){var x=t&&t.timeline;if(typeof x==='string'){try{x=JSON.parse(x);}catch(e){x=[];}}return Array.isArray(x)?x:[];}
 function _csFmt(d){d=new Date(d);if(isNaN(d))return '-';return d.toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'})+', '+d.toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:true}).toUpperCase();}
 function _csKey(t){var e=_csTl(t).filter(function(x){return x&&x.action==='Share Link'&&x.key;}).pop();return e?e.key:'';}
+function _csShareAt(t){var e=_csTl(t).filter(function(x){return x&&x.action==='Share Link';}).pop();return e&&e.at?new Date(e.at).getTime():0;}
+function _csExpired(t){var at=_csShareAt(t);return !at||(Date.now()-at)>15*24*3600*1000;}
 function _csLink(t){return location.origin+location.pathname+'?js='+encodeURIComponent(t.id)+'&k='+encodeURIComponent(_csKey(t));}
 function _csSheetHTML(t,bw){
   var E=function(v){return escHtml(v==null?'':String(v));};
@@ -16718,8 +16796,8 @@ function _csSheetHTML(t,bw){
   window.addEventListener('DOMContentLoaded',async function(){
     try{
       var t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(p.get('js'))))[0];
-      var ok=t&&_csKey(t)&&_csKey(t)===p.get('k');
-      var html=ok?_csSheetHTML(t):'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:Arial;padding:30px;text-align:center"><h3>Job sheet not available</h3><p>This link is not valid. Please contact Bhavi Electronics: 079-26306293/94</p></body>';
+      var ok=t&&_csKey(t)&&_csKey(t)===p.get('k');var _exp=ok&&_csExpired(t);if(_exp)ok=false;
+      var html=ok?_csSheetHTML(t):'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:Arial;padding:30px;text-align:center"><h3>Job sheet not available</h3><p>'+(_exp?'This link has expired (links are valid for 15 days).':'This link is not valid.')+' Please contact Bhavi Electronics: 079-26306293/94</p></body>';
       document.open();document.write(html);document.close();
     }catch(e){document.body.innerHTML='<p style="font-family:Arial;padding:30px;text-align:center">Unable to load job sheet. Please try again.</p>';}
   });
@@ -16780,14 +16858,16 @@ function openJobSheetShare(t){
   var msg='Dear '+(t.cname||'Customer')+', thank you for choosing Bhavi Electronics & Automation. Your service job sheet ('+(t.ticket_no||t.id)+') is ready: '+link;
   var ov=document.createElement('div');ov.id='modal-cs-share';ov.className='modal-overlay';
   ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:420px;"><div class="modal-header"><h2>✅ Job Sheet Ready</h2><button class="close-btn" onclick="document.getElementById(\'modal-cs-share\').remove()">✕</button></div><div class="modal-body" style="padding:16px;display:flex;flex-direction:column;gap:10px;">'
-   +'<div style="font-size:13px">Signed job sheet for <b>'+escHtml(t.cname||'')+'</b> is ready to share.</div>'
+   +'<div style="font-size:13px">Job sheet for <b>'+escHtml(t.cname||'')+'</b> is ready to share. The link stays valid for 15 days.</div>'
    +(mob?'<a class="btn btn-primary" target="_blank" rel="noopener" href="https://wa.me/91'+mob+'?text='+encodeURIComponent(msg)+'" style="text-align:center;text-decoration:none;background:#16a34a;border-color:#16a34a">📲 Send on WhatsApp</a>':'<div style="font-size:12px;color:#b45309">No mobile number on this call.</div>')
    +'<button class="btn btn-outline" id="cs-copy">🔗 Copy Link</button>'
    +'<a class="btn btn-outline" target="_blank" rel="noopener" href="'+escHtml(link)+'" style="text-align:center;text-decoration:none">👁 View Job Sheet</a></div></div>';
   document.body.appendChild(ov);
   document.getElementById('cs-copy').onclick=function(){try{navigator.clipboard.writeText(link);this.textContent='✅ Copied';}catch(e){prompt('Copy link',link);}};
 }
-function openJobSheetShareById(id){var t=(allTickets||[]).find(function(x){return x.id===id;});if(!t)return;sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)).then(function(r){var f=r&&r[0]||t;if(!_csKey(f)){alert('This call has no signed job sheet yet.');return;}openJobSheetShare(f);});}
+function openJobSheetShareById(id){var t=(allTickets||[]).find(function(x){return x.id===id;});if(!t)return;sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)).then(function(r){var f=r&&r[0]||t;if(!_csKey(f)){alert('This call has no signed job sheet yet.');return;}
+    if(_csExpired(f)){var tl2=_csTl(f).concat([{action:'Share Link',by:currentUser.name,at:new Date().toISOString(),key:_csKey(f)}]);f.timeline=tl2;sb('tickets','PATCH',{timeline:tl2},'?id=eq.'+encodeURIComponent(id)).catch(function(){});}
+    openJobSheetShare(f);});}
 
 async function printJobSheet(){
   const id=viewingTicketId;if(!id)return;
