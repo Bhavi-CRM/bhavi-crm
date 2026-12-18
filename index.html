@@ -7533,7 +7533,8 @@ async function viewTicket(id,autoPrint=false){
       <div><h3 style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">CALL INFO</h3>
         <div style="font-size:13px;line-height:1.9;">Model: <b>${t.model}</b><br>Serial: <b>${t.serial}</b> ${(t.serial||'').startsWith('NO-SN-')?`<button class="btn btn-outline btn-sm" style="padding:1px 8px;font-size:11px;" onclick="openSerialEditModal('${t.id}')">✏️ Edit</button>`:''}<br>
         Type: ${t.call_type} | ${t.service_type}${isOOC?' <span style="color:#dc2626;font-weight:700;font-size:11px;background:#fee2e2;padding:1px 6px;border-radius:4px;">⚠️ OUT OF COVERAGE</span>':''}<br>
-        ${t.se_call_id?'SE Call ID: <b>'+t.se_call_id+'</b><br>':''}
+        SE Call ID: ${t.se_call_id?'<b>'+escHtml(t.se_call_id)+'</b>':'<span style="color:var(--text-muted);">—</span>'} <button class="btn btn-outline btn-sm" style="padding:1px 8px;font-size:11px;border-color:#f59e0b;color:#b45309;" onclick="openSeChange('${t.id}')">${t.se_call_id?'✏️ Change':'➕ Add'}</button><br>
+        ${_seHistoryHtml(t)}
         ${t.wc_type==='CSP'?(t.page_count!=null?'Page Count: <b>'+t.page_count+'</b><br>':(t.page_count_skip_reason?'Page Count: <b style="color:#b45309;">Skipped</b> — '+escHtml(t.page_count_skip_reason)+'<br>':'')):''}
         Engineer: <b>${t.assigned_name||'<span style="color:var(--danger);">Unassigned</span>'}</b><br>
         Status: ${statusBadge(t.status)}</div>
@@ -8363,6 +8364,70 @@ quickStatusChange=async function(id,status){
   }
   return _origQuickStatusChange.apply(this,arguments);
 };
+
+
+// ===== SE Call ID change (any user, any time, no approval) — history kept in timeline =====
+function _seKey(v){return v?String(v).split('/').pop().trim():'';}
+function _seHistoryHtml(t){
+  var tl=_csTl(t).filter(function(x){return x&&x.action==='SE Call ID Changed';});
+  if(!tl.length)return '';
+  var rows=tl.map(function(x){
+    return '<span style="font-size:11px;color:#6b7280;display:block;">🕘 '+escHtml(x.old_se||'—')+' → <b style="color:#1d4ed8;">'+escHtml(x.new_se||'—')+'</b> <span style="color:#9ca3af;">('+_csFmt(x.at)+', '+escHtml(x.by||'')+(x.note?' — '+escHtml(x.note):'')+')</span></span>';
+  }).join('');
+  return '<div style="margin:2px 0 4px;"><span style="font-size:10px;font-weight:700;color:#9ca3af;">SE ID HISTORY</span>'+rows+'</div>';
+}
+function openSeChange(id){
+  var t=(allTickets||[]).find(function(x){return x.id===id;});if(!t)return;
+  var ex=document.getElementById('modal-se-change');if(ex)ex.remove();
+  var ov=document.createElement('div');ov.id='modal-se-change';ov.className='modal-overlay';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:440px;"><div class="modal-header"><h2>🔖 '+(t.se_call_id?'Change':'Add')+' SE Call ID</h2><button class="close-btn" onclick="document.getElementById(\'modal-se-change\').remove()">✕</button></div>'
+   +'<div class="modal-body" style="padding:16px;display:flex;flex-direction:column;gap:10px;">'
+   +'<div style="font-size:12px;color:#374151;"><b>'+escHtml(t.id)+'</b> — '+escHtml(t.cname||'')+'</div>'
+   +'<div style="font-size:13px;">Current SE Call ID: <b>'+escHtml(t.se_call_id||'—')+'</b></div>'
+   +'<div><label style="font-size:12px;font-weight:700;">New SE Call ID <span style="color:#dc2626">*</span></label><input type="text" id="se-new-input" placeholder="e.g. CSP/20260618/123456" style="width:100%;border:1.5px solid #f59e0b;border-radius:8px;padding:9px 12px;font-size:14px;text-transform:uppercase;font-weight:600;"></div>'
+   +'<div><label style="font-size:12px;font-weight:700;">Reason (optional)</label><input type="text" id="se-new-note" placeholder="e.g. Call re-logged on company portal" style="width:100%;border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-size:13px;"></div>'
+   +'<div style="font-size:11px;color:#6b7280;">The old ID stays in the call history. Warranty part records linked to the old ID will be moved to the new ID.</div></div>'
+   +'<div class="modal-footer" style="display:flex;gap:8px"><button class="btn btn-outline" onclick="document.getElementById(\'modal-se-change\').remove()">Cancel</button><button class="btn btn-primary" id="se-new-save">Save</button></div></div>';
+  document.body.appendChild(ov);
+  document.getElementById('se-new-save').onclick=function(){saveSeChange(id);};
+  setTimeout(function(){var i=document.getElementById('se-new-input');if(i)i.focus();},100);
+}
+async function saveSeChange(id){
+  var btn=document.getElementById('se-new-save');
+  var nv=(document.getElementById('se-new-input').value||'').trim().toUpperCase();
+  var note=(document.getElementById('se-new-note').value||'').trim();
+  if(!nv){alert('Please enter the new SE Call ID.');return;}
+  var t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];if(!t)return;
+  var old=t.se_call_id||'';
+  if(nv===old.toUpperCase()){alert('This is the same as the current SE Call ID.');return;}
+  try{
+    var dup=(await sb('tickets','GET',null,'?se_call_id=eq.'+encodeURIComponent(nv)+'&id=neq.'+encodeURIComponent(id)+'&select=id,cname,status'))||[];
+    if(dup.length&&!confirm('⚠️ This SE Call ID is already on another call:\n\n'+dup.map(function(d){return '• '+d.id+' — '+(d.cname||'')+' ('+d.status+')';}).join('\n')+'\n\nSave anyway?'))return;
+  }catch(e){}
+  if(btn){btn.disabled=true;btn.textContent='Saving…';}
+  try{
+    var tl=[...(await _freshTimeline(id,t)),{action:'SE Call ID Changed',by:currentUser.name,at:new Date().toISOString(),old_se:old,new_se:nv,note:note}];
+    await sb('tickets','PATCH',{se_call_id:nv,timeline:tl,updated_at:new Date().toISOString()},'?id=eq.'+encodeURIComponent(id));
+    // Move warranty-part tracking (eng_movements) over to the new SE Call ID
+    var newKey=_seKey(nv),oldKey=_seKey(old);
+    var targets=[];
+    if(old)targets.push('?se_call_id_full=eq.'+encodeURIComponent(old));
+    if(oldKey)targets.push('?job_sheet=eq.'+encodeURIComponent(oldKey));
+    targets.push('?job_sheet=eq.'+encodeURIComponent(id));
+    for(var i=0;i<targets.length;i++){
+      try{await sb('eng_movements','PATCH',{job_sheet:newKey,se_call_id_full:nv},targets[i]);}
+      catch(e1){try{await sb('eng_movements','PATCH',{job_sheet:newKey},targets[i]);}catch(e2){}}
+    }
+    var lt=(allTickets||[]).find(function(x){return x.id===id;});if(lt){lt.se_call_id=nv;lt.timeline=tl;}
+    var m=document.getElementById('modal-se-change');if(m)m.remove();
+    alert('✅ SE Call ID updated.');
+    if(typeof viewTicket==='function'&&document.getElementById('modal-ticket')&&!document.getElementById('modal-ticket').classList.contains('hidden'))viewTicket(id);
+    if(currentPage==='tickets')renderTickets();
+  }catch(e){
+    if(btn){btn.disabled=false;btn.textContent='Save';}
+    alert('Could not save. Please try again.\n'+(e&&e.message||''));
+  }
+}
 
 function showForceStatusRemarkModal(id,t,newStatus){
   var ex=document.getElementById('force-status-modal');if(ex)ex.remove();
