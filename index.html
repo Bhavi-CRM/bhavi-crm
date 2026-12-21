@@ -576,6 +576,13 @@ tr:hover td{background:#f8fafc;}
     <div class="modal-header"><h2>Request Part</h2><button class="close-btn" onclick="closeModal('modal-part-req')">✕</button></div>
     <div class="modal-body">
       <div id="part-req-info" style="background:var(--bg);border-radius:10px;padding:10px;margin-bottom:12px;font-size:13px;"></div>
+      <div id="pr-bag-wrap" style="display:none;margin-bottom:12px;border:1.5px solid #99f6e4;background:#f0fdfa;border-radius:10px;padding:10px;">
+        <label style="display:flex;align-items:center;gap:8px;font-weight:700;color:#0d9488;font-size:13px;cursor:pointer;margin:0;">
+          <input type="checkbox" id="pr-bag-chk" onchange="prToggleBag()" style="width:17px;height:17px;"> <span id="pr-bag-label">🎒 Request from my bag</span>
+        </label>
+        <div id="pr-bag-list" style="display:none;margin-top:10px;"></div>
+      </div>
+      <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">➕ Other parts (from Company Inventory)</div>
       <div class="form-group" style="margin-bottom:10px;"><label>Part Code</label>
         <div class="autocomplete-wrap"><input type="text" id="req-part-code" placeholder="Search part code..." oninput="searchPartsAC(this.value)" autocomplete="off">
         <div class="ac-list" id="req-parts-ac"></div></div>
@@ -586,6 +593,7 @@ tr:hover td{background:#f8fafc;}
         <div class="form-group"><label>Required Qty</label><input type="number" id="req-part-qty" value="1" min="1"></div>
       </div>
       <div class="form-group"><label>Note</label><input type="text" id="req-part-note" placeholder="Reason/note"></div>
+      <div id="pr-staged" style="margin-top:10px;"></div>
       <div class="form-group" id="req-part-predispatch-wrap" style="display:none;margin-top:4px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:8px;padding:10px;">
         <label style="display:flex;align-items:flex-start;gap:8px;font-weight:600;color:#0d9488;font-size:12.5px;cursor:pointer;">
           <input type="checkbox" id="req-part-predispatch" style="width:16px;height:16px;margin-top:1px;">
@@ -595,8 +603,8 @@ tr:hover td{background:#f8fafc;}
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-part-req')">Cancel</button>
-      <button class="btn btn-success" onclick="savePartRequest(true)">➕ Save & Add Another</button>
-      <button class="btn btn-primary" onclick="savePartRequest(false)">📦 Done</button>
+      <button class="btn btn-success" onclick="prAddToList()">➕ Add to List</button>
+      <button class="btn btn-primary" id="pr-submit-btn" onclick="savePartRequestBatch()">📦 Submit Request</button>
     </div>
   </div>
 </div>
@@ -9521,7 +9529,93 @@ async function openPartRequest(ticketId,callType,serviceType){
   if(_pdWrap)_pdWrap.style.display=_isWtyForPD?'':'none';
   const _pdChk=document.getElementById('req-part-predispatch');
   if(_pdChk)_pdChk.checked=false;
+  window._prStaged=[];prRenderStaged();
+  var _own=(t&&t.assigned_name)||(currentUser.role==='engineer'?currentUser.name:'');
+  window._prOwner=_own;
+  var _bw=document.getElementById('pr-bag-wrap'),_bc=document.getElementById('pr-bag-chk'),_bl=document.getElementById('pr-bag-list');
+  if(_bc)_bc.checked=false;if(_bl){_bl.style.display='none';_bl.innerHTML='';}
+  if(_bw)_bw.style.display=_own?'':'none';
+  var _lb=document.getElementById('pr-bag-label');
+  if(_lb)_lb.textContent=(currentUser.role==='engineer'&&_own===currentUser.name)?'🎒 Request from my bag':'🎒 Request from '+_own+"'s bag";
   openModal('modal-part-req');
+}
+async function prToggleBag(){
+  var on=document.getElementById('pr-bag-chk').checked,box=document.getElementById('pr-bag-list');
+  if(!on){box.style.display='none';return;}
+  box.style.display='';box.innerHTML='<div style="font-size:12px;color:#64748b;">Loading bag...</div>';
+  try{
+    var rows=(await sb('eng_stock','GET',null,'?owner=eq.'+encodeURIComponent(window._prOwner)+'&qty=gt.0')).filter(function(r){return (r.qty||0)>0;});
+    if(!rows.length){box.innerHTML='<div style="font-size:12px;color:#64748b;">No parts in bag.</div>';return;}
+    var ids=rows.map(function(r){return r.part_id;});
+    var inv=[];for(var i=0;i<ids.length;i+=100){inv=inv.concat(await sb('inventory','GET',null,'?id=in.('+ids.slice(i,i+100).join(',')+')').catch(function(){return[];}));}
+    var items=rows.map(function(r){var p=inv.find(function(x){return x.id===r.part_id;})||{};return {pid:r.part_id,code:p.part_code||'',name:p.item_name||'Part',qty:r.qty};}).filter(function(x){return x.code;});
+    items.sort(function(a,b){return a.name.localeCompare(b.name);});
+    window._prBagItems=items;
+    box.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><label style="font-size:12px;font-weight:700;cursor:pointer;margin:0;"><input type="checkbox" id="pr-bag-all" onchange="prBagAll(this.checked)"> Select All ('+items.length+')</label></div>'
+     +'<div style="max-height:220px;overflow:auto;border:1px solid #e2e8f0;border-radius:8px;background:#fff;">'
+     +items.map(function(x,i){return '<div style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid #f1f5f9;font-size:12.5px;"><input type="checkbox" class="pr-bag-c" data-i="'+i+'" style="width:16px;height:16px;"><span style="flex:1;"><b>'+escHtml(x.code)+'</b> — '+escHtml(x.name)+' <span style="color:#059669;">(Bag: '+x.qty+')</span></span><input type="number" class="pr-bag-q" data-i="'+i+'" value="1" min="1" max="'+x.qty+'" style="width:56px;border:1px solid var(--border);border-radius:6px;padding:3px 5px;font-size:12px;"></div>';}).join('')+'</div>';
+  }catch(e){box.innerHTML='<div style="font-size:12px;color:#dc2626;">Could not load bag.</div>';}
+}
+function prBagAll(on){document.querySelectorAll('.pr-bag-c').forEach(function(c){c.checked=on;});}
+function prRenderStaged(){
+  var el=document.getElementById('pr-staged');if(!el)return;
+  var a=window._prStaged||[];
+  var btn=document.getElementById('pr-submit-btn');
+  if(!a.length){el.innerHTML='';return;}
+  el.innerHTML='<div style="font-size:12px;font-weight:700;color:#0d9488;margin-bottom:4px;">📋 Parts added to list ('+a.length+')</div>'+a.map(function(x,i){return '<div style="display:flex;gap:8px;align-items:center;font-size:12.5px;background:var(--bg);border-radius:8px;padding:5px 9px;margin-bottom:4px;"><span style="flex:1;"><b>'+escHtml(x.code)+'</b> — '+escHtml(x.name)+' × '+x.qty+(x.pre?' <span style="color:#0d9488;">(Pre-Dispatched)</span>':'')+'</span><button onclick="prRemoveStaged('+i+')" style="border:none;background:none;color:#dc2626;cursor:pointer;font-size:14px;">✕</button></div>';}).join('');
+}
+function prRemoveStaged(i){(window._prStaged||[]).splice(i,1);prRenderStaged();}
+function prAddToList(){
+  var code=document.getElementById('req-part-code').value.trim(),name=document.getElementById('req-part-name').value.trim();
+  if(!code||!name){alert('⚠️ Please search and select a part first (click it from the search results) before adding.');return false;}
+  var qty=parseInt(document.getElementById('req-part-qty').value)||1;
+  window._prStaged=window._prStaged||[];
+  window._prStaged.push({code:code,name:name,qty:qty,note:document.getElementById('req-part-note').value||'',pre:!!document.getElementById('req-part-predispatch')?.checked});
+  ['req-part-code','req-part-name','req-part-stock','req-part-note'].forEach(function(i){document.getElementById(i).value='';});
+  document.getElementById('req-part-qty').value='1';
+  var pd=document.getElementById('req-part-predispatch');if(pd)pd.checked=false;
+  prRenderStaged();return true;
+}
+async function savePartRequestBatch(){
+  if(_savingPartRequest)return;
+  // include a half-filled form part automatically
+  var cc=document.getElementById('req-part-code').value.trim();
+  if(cc&&document.getElementById('req-part-name').value.trim()){prAddToList();}
+  var items=[];
+  var bagOn=document.getElementById('pr-bag-chk')&&document.getElementById('pr-bag-chk').checked;
+  if(bagOn&&window._prBagItems){
+    document.querySelectorAll('.pr-bag-c').forEach(function(c){
+      if(!c.checked)return;var i=+c.getAttribute('data-i'),x=window._prBagItems[i];if(!x)return;
+      var q=parseInt((document.querySelector('.pr-bag-q[data-i="'+i+'"]')||{}).value)||1;
+      items.push({code:x.code,name:x.name,qty:Math.min(q,x.qty),note:'From engineer bag',pre:false});
+    });
+  }
+  items=items.concat(window._prStaged||[]);
+  if(!items.length){alert('⚠️ Please select at least one part (from bag or search) before submitting.');return;}
+  _savingPartRequest=true;
+  var btn=document.getElementById('pr-submit-btn');if(btn){btn.disabled=true;btn.textContent='Submitting...';}
+  var rank=function(st){return st==='Pending Customer Approval'?4:st==='Pending Parts'?3:st==='Pending Engineer Stock'?2:1;};
+  var worst=null,lastSt=null,note='',done=0,failed=[];
+  try{
+    for(var k=0;k<items.length;k++){
+      try{
+        var r=await _savePartRequestInner(false,{code:items[k].code,name:items[k].name,qty:items[k].qty,note:items[k].note,pre:items[k].pre,silent:true});
+        if(r&&r.newStatus){lastSt=r.newStatus;if(!worst||rank(r.newStatus)>rank(worst))worst=r.newStatus;if(r.bagNote)note=r.bagNote;done++;}
+      }catch(e){failed.push(items[k].code);}
+    }
+    if(worst&&lastSt&&worst!==lastSt){
+      try{await sb('tickets','PATCH',{status:worst,updated_at:new Date().toISOString()},'?id=eq.'+partReqTicketId);}catch(e){}
+    }
+  }finally{
+    _savingPartRequest=false;if(btn){btn.disabled=false;btn.textContent='📦 Submit Request';}
+  }
+  window._prStaged=[];
+  closeModal('modal-part-req');closeModal('modal-eng-update');
+  if(currentPage==='my-calls')renderMyCalls();else renderDashboard();
+  var st=worst||lastSt;
+  var msg=st==='Pending Engineer Stock'?'Parts indented. Company has stock — ask admin to issue to the bag, then close the call.':st==='Pending Parts'?'Parts indented. Some part is not in stock anywhere — waiting for order.'+note:'✅ '+done+' part(s) requested! Status → '+st;
+  if(failed.length)msg+='\n\n⚠️ Failed: '+failed.join(', ')+' — please add again.';
+  alert(msg);
 }
 async function searchPartsAC(q){
   const list=document.getElementById('req-parts-ac');
@@ -9694,8 +9788,9 @@ async function savePartRequest(addAnother){
   }
 }
 async function _savePartRequestInner(addAnother){
-  const code=document.getElementById('req-part-code').value;
-  const name=document.getElementById('req-part-name').value;
+  const ov=arguments[1]||null;
+  const code=ov?ov.code:document.getElementById('req-part-code').value;
+  const name=ov?ov.name:document.getElementById('req-part-name').value;
   // Without an actual part picked from search, code/name stay blank — but
   // the rest of this function still ran, saving a spare with a blank code
   // and (since the Stock field also never got filled in by selectReqPart)
@@ -9703,8 +9798,8 @@ async function _savePartRequestInner(addAnother){
   // never really requested. Block that here instead.
   if(!code||!code.trim()||!name||!name.trim()){alert('⚠️ Please search and select a part first (click it from the search results) before adding.');return;}
   const t=(await sb('tickets','GET',null,`?id=eq.${partReqTicketId}`))[0];if(!t)return;
-  const qty=parseInt(document.getElementById('req-part-qty').value)||1;
-  const note=document.getElementById('req-part-note').value;
+  const qty=ov?(parseInt(ov.qty)||1):(parseInt(document.getElementById('req-part-qty').value)||1);
+  const note=ov?(ov.note||''):document.getElementById('req-part-note').value;
   const isW=t.call_type&&(t.call_type==='Warranty'||t.call_type==='Warranty Repeat'||t.call_type==='AMC');
   // On Site engineer calls: check bag stock — allow indent if not in bag
   let _pendingEngStock=false; // true = company has it, needs to be issued to engineer
@@ -9720,7 +9815,7 @@ async function _savePartRequestInner(addAnother){
   // is done right here (same effect as a Purchase Entry — bump real stock
   // so the routing logic below sees it as available), and the resulting
   // spare gets flagged so it never lands on the Warranty Pending list.
-  const isPreDispatched=isW&&!!document.getElementById('req-part-predispatch')?.checked;
+  const isPreDispatched=isW&&(ov?!!ov.pre:!!document.getElementById('req-part-predispatch')?.checked);
   if(isPreDispatched){
     if(_invItemForStock){
       const newQty=(_invItemForStock.qty_in_stock||0)+qty;
@@ -9825,6 +9920,9 @@ async function _savePartRequestInner(addAnother){
     // tickets' claims on this same part (not just raw inventory qty).
     if(_effectiveCompanyQty>0){
       newStatus=t.service_type==='Carry In'?'Pending Repair Carry In':'Pending Repair On Site';
+    }else if(t.service_type==='On Site'&&_effectiveBagQty>=qty){
+      // already in the assigned engineer's own bag — ready to fit
+      newStatus='Pending Repair On Site';
     }else{
       newStatus='Pending Parts';
     }
@@ -9880,6 +9978,7 @@ async function _savePartRequestInner(addAnother){
     if(typeof refreshEstimateTotal==='function')refreshEstimateTotal();
   }
 
+  if(ov&&ov.silent){return {newStatus:newStatus,bagNote:_bagReservedNote};}
   if(addAnother){
     // Keep modal open, reset fields, show part added
     document.getElementById('req-part-code').value='';
