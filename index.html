@@ -2882,10 +2882,8 @@ async function doLogin(){
     allTickets=[];
     const pc=document.getElementById('page-content');
     if(pc)pc.innerHTML='<div class="loading">Loading...</div>';
-    await loadMasterData();
-    await loadLogoFromDB();
-    await loadNavPerms();
-    await loadFieldRules();
+    // independent start-up loads: run together instead of one after another
+    await Promise.all([loadMasterData(),loadLogoFromDB(),loadNavPerms(),loadFieldRules()].map(function(p){return Promise.resolve(p).catch(function(e){console.warn('startup load failed',e);});}));
     loadTGSettings();
     setupNav();
     await navigate(_landingPage());
@@ -3044,8 +3042,7 @@ async function tryAutoLogin(){
     allTickets=[];
     const pc2=document.getElementById('page-content');
     if(pc2)pc2.innerHTML='<div class="loading">Loading...</div>';
-    await loadMasterData();
-    await loadLogoFromDB();
+    await Promise.all([loadMasterData(),loadLogoFromDB()].map(function(p){return Promise.resolve(p).catch(function(e){console.warn('startup load failed',e);});}));
     loadTGSettings();
     await navigate(_landingPage());
     setTimeout(setupNav,100);
