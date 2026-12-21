@@ -312,9 +312,9 @@ tr:hover td{background:#f8fafc;}
     <div class="nav-item hidden" onclick="navigate('my-calls')" id="nav-my-calls"><span class="icon">📞</span><span>My Calls</span></div>
     <div class="nav-item hidden" onclick="navigate('my-report')" id="nav-my-report"><span class="icon">📊</span><span>My Report</span></div>
     <div class="nav-item hidden" onclick="navigate('km-report')" id="nav-km-report"><span class="icon">🛣️</span><span>KM Tracking</span></div>
-    <div class="nav-item" onclick="openQuotation()" id="nav-quotation"><span class="icon">📄</span><span>New Quotation</span></div>
     <div class="nav-item hidden" onclick="showPaymentQR()" id="nav-payment-qr"><span class="icon">💳</span><span>Payment QR</span></div>
     <div class="nav-item hidden" onclick="navigate('payment-collection')" id="nav-payment-collection"><span class="icon">💰</span><span>Payment Collection</span></div>
+    <div class="nav-item" onclick="openQuotation()" id="nav-quotation"><span class="icon">📄</span><span>New Quotation</span></div>
     <div class="nav-item hidden" onclick="navigate('cash-book')" id="nav-cash-book"><span class="icon">💵</span><span>Cash Book</span></div>
     <div class="nav-item active" onclick="navigate('dashboard')" id="nav-dashboard"><span class="icon">📊</span><span>Dashboard</span></div>
     <div class="nav-item" onclick="navigate('tickets')" id="nav-tickets"><span class="icon">🎫</span><span>All Tickets</span></div>
@@ -8615,8 +8615,12 @@ function qtCalc(){
 function qtSuggest(inp){
   var box=document.getElementById('qt-sug');if(!box){box=document.createElement('div');box.id='qt-sug';box.style.cssText='position:fixed;z-index:100000;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.2);max-height:240px;overflow:auto;display:none;';document.body.appendChild(box);}
   var v=(inp.value||'').trim().toLowerCase();
-  if(v.length<2){box.style.display='none';return;}
-  var res=(allInventory||[]).filter(function(p){return (String(p.part_code||'').toLowerCase().indexOf(v)!==-1)||(String(p.item_name||'').toLowerCase().indexOf(v)!==-1);}).slice(0,8);
+  var vn=v.replace(/[^a-z0-9]/g,'');
+  if(!vn){box.style.display='none';return;}
+  var _n=function(x){return String(x||'').toLowerCase().replace(/[^a-z0-9]/g,'');};
+  var res=(allInventory||[]).filter(function(p){return _n(p.part_code).indexOf(vn)!==-1||String(p.item_name||'').toLowerCase().indexOf(v)!==-1||_n(p.item_name).indexOf(vn)!==-1;});
+  res.sort(function(x,y){var a=_n(x.part_code).indexOf(vn)===0?0:1,b=_n(y.part_code).indexOf(vn)===0?0:1;return a-b;});
+  res=res.slice(0,10);
   if(!res.length){box.style.display='none';return;}
   var r=inp.getBoundingClientRect();box.style.left=Math.max(4,r.left)+'px';box.style.top=(r.bottom+2)+'px';box.style.width=Math.max(280,r.width)+'px';
   window._qtSugRow=inp.closest('tr');window._qtSugList=res;
@@ -8630,6 +8634,7 @@ function qtPick(i){
 }
 async function openQuotation(ticketId){
   var ex=document.getElementById('modal-qt');if(ex)ex.remove();
+  if(!allInventory||!allInventory.length){try{allInventory=await sbAll('inventory','?order=item_name');}catch(e){allInventory=allInventory||[];}}
   var t=null;
   if(ticketId){try{t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(ticketId)))[0];}catch(e){t=(allTickets||[]).find(function(x){return x.id===ticketId;});}}
   var addr=t?[t.address,t.area,t.city,t.pin].filter(Boolean).join(', '):'';
