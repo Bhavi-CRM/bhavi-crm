@@ -4681,6 +4681,7 @@ async function renderDashboard(){
       </div>`;
     }
     document.getElementById('page-content').innerHTML=`
+      <div id="my-approvals-card"></div>
       ${punchHtml}
       ${_dvBar}
       <!-- Dashboard Period Filter Bar -->
@@ -4725,6 +4726,7 @@ async function renderDashboard(){
           </tr>`).join('')||'<tr><td colspan="8" style="text-align:center;padding:30px;color:var(--text-muted);">No tickets</td></tr>'}</tbody>
         </table></div>
       </div>`;
+    if((currentUser.role==='admin'&&currentUser.role_type!=='work_controller')||window._isCspMgr){try{loadMyApprovalsWidget();}catch(e){}}
     // Load engineer live status for admin
     if(currentUser.role==='admin'||currentUser.role_type==='work_controller'||window._isCspMgr){loadEngLiveStatus();}
     // Non-interrupting "Today's Top Engineers" leaderboard — replaces the old
@@ -6305,7 +6307,7 @@ async function renderMyCalls(){
     // _isEditApprover in setupNav), but his own call list above is still
     // just HIS assigned calls — without this he'd have no way to find the
     // tickets waiting on his approval at all.
-    if(window._isEditApprover&&!(currentUser.role==='admin'||currentUser.role_type==='work_controller'||window._isCspMgr))loadMyApprovalsWidget();
+    if(window._isEditApprover||(currentUser.role==='admin'&&currentUser.role_type!=='work_controller')||window._isCspMgr)loadMyApprovalsWidget();
     filterMyCalls();
   }catch(e){document.getElementById('page-content').innerHTML=`<div class="alert alert-warning">Error: ${e.message}</div>`;}
 }
@@ -8133,7 +8135,7 @@ async function approveCancelRequest(id){
   await sb('tickets','PATCH',{status:'Call Cancel',pending_cancel:null,last_status_by:currentUser.name,timeline:tl,updated_at:new Date().toISOString()},`?id=eq.${id}`);
   checkPendingPartsAuto();
   closeModal('modal-ticket');
-  if(currentPage==='tickets')renderTickets();else if(currentPage==='my-calls')loadMyApprovalsWidget();else renderDashboard();
+  if(currentPage==='tickets')renderTickets();else if(currentPage==='my-calls'||currentPage==='dashboard')loadMyApprovalsWidget();else renderDashboard();
 }
 function rejectCancelRequest(id){
   var ex=document.getElementById('cancel-reject-modal');if(ex)ex.remove();
@@ -8173,7 +8175,7 @@ async function _doRejectCancel(id,choice){
   patch.timeline=tl;
   await sb('tickets','PATCH',patch,`?id=eq.${id}`);
   closeModal('modal-ticket');
-  if(currentPage==='tickets')renderTickets();else if(currentPage==='my-calls')loadMyApprovalsWidget();else renderDashboard();
+  if(currentPage==='tickets')renderTickets();else if(currentPage==='my-calls'||currentPage==='dashboard')loadMyApprovalsWidget();else renderDashboard();
 }
 async function quickStatusChange(id,status){
   if(!status)return;
@@ -17976,7 +17978,7 @@ async function approveReportEdit(ticketId){
     try{await fetch(SB_URL+'/functions/v1/bright-action',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+SB_KEY},body:JSON.stringify({type:'report_edit_result',ticketId,result:'approved',cname:t.cname,model:t.model||'',wc_id:pe.wc_id,pe})});}catch(e){}
     alert('✅ Edit approved! Report has been updated.');
     closeModal('modal-ticket');
-    if(currentPage==='my-calls')loadMyApprovalsWidget();
+    if(currentPage==='my-calls'||currentPage==='dashboard')loadMyApprovalsWidget();
   }catch(e){alert('Error: '+e.message);}
 }
 
@@ -17996,7 +17998,7 @@ async function rejectReportEdit(ticketId){
     try{await fetch(SB_URL+'/functions/v1/bright-action',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+SB_KEY},body:JSON.stringify({type:'report_edit_result',ticketId,result:'rejected',rejectReason,cname:t.cname,wc_id:pe.wc_id,pe})});}catch(e){}
     alert('❌ Edit request rejected. Original report remains unchanged.');
     closeModal('modal-ticket');
-    if(currentPage==='my-calls')loadMyApprovalsWidget();
+    if(currentPage==='my-calls'||currentPage==='dashboard')loadMyApprovalsWidget();
   }catch(e){alert('Error: '+e.message);}
 }
 // ──── INVOICE DONE ────────────────────────────────────────────
@@ -20303,6 +20305,81 @@ async function loadMyApprovalsWidget(){
     card.innerHTML='<div class="card" style="margin-bottom:14px;border-color:#fbbf24;"><div class="section-header" style="margin-bottom:4px;"><h2>⏳ Approvals Waiting On You ('+rows.length+')</h2></div>'+itemsHtml+'</div>';
   }catch(e){card.innerHTML='';}
 }
+
+
+// ===== Quick Customer / Call Lookup (floating, works over any page or form) =====
+var _qlT=null;
+function qlEnsureBtn(){
+  var b=document.getElementById('ql-fab');
+  var ok=!!(typeof currentUser!=='undefined'&&currentUser&&currentUser.role!=='peon'&&document.getElementById('login-screen')&&document.getElementById('login-screen').style.display==='none');
+  if(!b){
+    b=document.createElement('button');b.id='ql-fab';b.innerHTML='🔍 Quick Search';
+    b.style.cssText='position:fixed;right:14px;bottom:72px;z-index:9990;background:#1d4ed8;color:#fff;border:none;border-radius:99px;padding:10px 16px;font-size:13px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer;display:none;';
+    b.onclick=qlOpen;document.body.appendChild(b);
+  }
+  b.style.display=ok?'':'none';
+}
+setInterval(qlEnsureBtn,2000);
+function qlOpen(){
+  var ex=document.getElementById('ql-ov');if(ex){ex.style.display='flex';var i=document.getElementById('ql-q');if(i)i.focus();return;}
+  var ov=document.createElement('div');ov.id='ql-ov';
+  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:100001;display:flex;align-items:flex-start;justify-content:center;padding:4vh 10px;';
+  ov.onclick=function(){ov.style.display='none';};
+  ov.innerHTML='<div onclick="event.stopPropagation()" style="background:#fff;border-radius:14px;width:720px;max-width:96vw;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.35);">'
+   +'<div style="display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid #e2e8f0;"><b style="font-size:15px;">🔍 Quick Customer / Call Lookup</b><span style="flex:1"></span><button onclick="document.getElementById(\'ql-ov\').style.display=\'none\'" style="border:none;background:none;font-size:18px;cursor:pointer;">✕</button></div>'
+   +'<div style="padding:12px 14px;"><input id="ql-q" oninput="qlSearch(this.value)" placeholder="Mobile / Name / Serial / Ticket ID / SE Call ID..." autocomplete="off" style="width:100%;border:1.5px solid #93c5fd;border-radius:10px;padding:10px 12px;font-size:14px;"><div style="font-size:11px;color:#64748b;margin-top:4px;">Your current work stays open behind this window — close it and carry on.</div></div>'
+   +'<div id="ql-res" style="padding:0 14px 14px;overflow:auto;"></div></div>';
+  document.body.appendChild(ov);
+  document.getElementById('ql-q').focus();
+}
+function qlSearch(q){
+  clearTimeout(_qlT);
+  var box=document.getElementById('ql-res');if(!box)return;
+  q=(q||'').trim();
+  if(q.length<3){box.innerHTML='';return;}
+  _qlT=setTimeout(async function(){
+    box.innerHTML='<div style="font-size:12px;color:#64748b;">Searching...</div>';
+    try{
+      var eq=encodeURIComponent(q);
+      var sel='&select=id,cname,mobile,alt_mobile,serial,model,status,call_type,service_type,assigned_name,problem,address,area,city,se_call_id,created_at,updated_at,final_charges,work_done&order=created_at.desc&limit=25';
+      var fields=['mobile','alt_mobile','cname','serial','id','se_call_id'];
+      var reqs=fields.map(function(f){return sb('tickets','GET',null,'?'+f+'=ilike.*'+eq+'*'+sel).catch(function(){return[];});})
+        .concat(['mobile','cname','serial'].map(function(f){return sb('customers','GET',null,'?'+f+'=ilike.*'+eq+'*&limit=15').catch(function(){return[];});}));
+      var res=await Promise.all(reqs);
+      var seen={},tix=[].concat.apply([],res.slice(0,6)).filter(function(t){return t&&!seen[t.id]&&(seen[t.id]=1);}).sort(function(a,b){return String(b.created_at||'').localeCompare(String(a.created_at||''));}).slice(0,30);
+      var custs=[].concat.apply([],res.slice(6));
+      window._qlTix=tix;
+      var h='';
+      if(!tix.length&&!custs.length){box.innerHTML='<div style="font-size:13px;color:#64748b;padding:8px 0;">No customer / call found for "'+escHtml(q)+'".</div>';return;}
+      if(tix.length){
+        h+='<div style="font-size:12px;font-weight:700;color:#475569;margin:4px 0;">📋 Calls ('+tix.length+')</div>';
+        h+=tix.map(function(t,i){
+          var dt=t.created_at?new Date(t.created_at.replace(/([^Z+])$/,'$1Z')).toLocaleDateString('en-IN'):'';
+          return '<div style="border:1px solid #e2e8f0;border-radius:10px;margin-bottom:6px;overflow:hidden;">'
+           +'<div onclick="qlToggle('+i+')" style="padding:8px 10px;cursor:pointer;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;"><b style="color:#1d4ed8;">'+escHtml(t.id)+'</b><span>'+escHtml(t.cname||'')+'</span><span style="color:#64748b;">'+escHtml(t.model||'')+'</span><span style="flex:1"></span>'+(typeof statusBadge==='function'?statusBadge(t.status):escHtml(t.status||''))+'</div>'
+           +'<div id="ql-d'+i+'" style="display:none;padding:8px 10px;border-top:1px solid #f1f5f9;background:#f8fafc;font-size:12.5px;line-height:1.6;">'
+           +'📞 '+escHtml(t.mobile||'-')+(t.alt_mobile?' / '+escHtml(t.alt_mobile):'')+'<br>'
+           +'📦 '+escHtml(t.model||'-')+' · Serial: '+escHtml(t.serial||'-')+'<br>'
+           +'🔧 '+escHtml(t.call_type||'')+' · '+escHtml(t.service_type||'')+(t.se_call_id?' · SE: '+escHtml(t.se_call_id):'')+'<br>'
+           +'👷 '+escHtml(t.assigned_name||'Unassigned')+' · Booked: '+dt+'<br>'
+           +(t.problem?'❗ '+escHtml(t.problem)+'<br>':'')
+           +(t.work_done?'✅ Work: '+escHtml(String(t.work_done).slice(0,200))+'<br>':'')
+           +'📍 '+escHtml([t.address,t.area,t.city].filter(Boolean).join(', ')||'-')+'<br>'
+           +'<button onclick="qlOpenTicket(\''+t.id+'\')" style="margin-top:6px;background:#1d4ed8;color:#fff;border:none;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;">Open Full Ticket</button></div></div>';
+        }).join('');
+      }
+      if(custs.length){
+        var cs={};custs.forEach(function(c){cs[(c.serial||'')+c.mobile+c.model]=c;});
+        var cl=Object.keys(cs).map(function(k){return cs[k];}).slice(0,15);
+        h+='<div style="font-size:12px;font-weight:700;color:#475569;margin:10px 0 4px;">👤 Registered customers / products ('+cl.length+')</div>';
+        h+=cl.map(function(c){return '<div style="border:1px solid #e2e8f0;border-radius:10px;padding:8px 10px;margin-bottom:6px;font-size:12.5px;"><b>'+escHtml(c.cname||'')+'</b> · 📞 '+escHtml(c.mobile||'-')+'<br>📦 '+escHtml(c.model||'-')+' · Serial: '+escHtml(c.serial||'-')+'<br>📍 '+escHtml([c.address,c.area,c.city].filter(Boolean).join(', ')||'-')+'</div>';}).join('');
+      }
+      box.innerHTML=h;
+    }catch(e){box.innerHTML='<div style="color:#dc2626;font-size:12px;">Search failed: '+escHtml(e.message||'')+'</div>';}
+  },400);
+}
+function qlToggle(i){var d=document.getElementById('ql-d'+i);if(d)d.style.display=d.style.display==='none'?'block':'none';}
+function qlOpenTicket(id){var o=document.getElementById('ql-ov');if(o)o.style.display='none';viewTicket(id);}
 
 // ===== TARGET MODULE =====
 async function loadMyTargetWidget(tickets){
