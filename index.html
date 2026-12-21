@@ -8635,6 +8635,44 @@ function qtSuggest(inp){
   box.innerHTML=res.map(function(p,i){return '<div onmousedown="event.preventDefault();qtPick('+i+')" ontouchstart="qtPick('+i+')" style="padding:7px 10px;font-size:12px;border-bottom:1px solid #f1f5f9;cursor:pointer;"><b>'+escHtml(p.part_code||'')+'</b> — '+escHtml(p.item_name||'')+' <span style="color:#1d4ed8;float:right;">'+_qtMoney(p.unit_price||0)+'</span></div>';}).join('');
   box.style.display='block';
 }
+var _qtCsT=null;
+async function qtCustSearch(q){
+  clearTimeout(_qtCsT);
+  var box=document.getElementById('qt-cs-res');if(!box)return;
+  q=(q||'').trim();
+  if(q.length<2){box.innerHTML='';return;}
+  _qtCsT=setTimeout(async function(){
+    try{
+      var eq=encodeURIComponent(q);
+      var reqs=['mobile','cname','alt_mobile'].map(function(f){return sb('customers','GET',null,'?'+f+'=ilike.*'+eq+'*&limit=30').catch(function(){return[];});})
+        .concat(['mobile','cname','alt_mobile'].map(function(f){return sb('tickets','GET',null,'?'+f+'=ilike.*'+eq+'*&select=id,cname,mobile,alt_mobile,model,address,city,pin,area,created_at&order=created_at.desc&limit=40').catch(function(){return[];});}));
+      var res=await Promise.all(reqs),all=[].concat.apply([],res);
+      var map={};
+      all.forEach(function(c){
+        if(!c||!c.mobile&&!c.cname)return;
+        var k=String(c.mobile||'').replace(/\D/g,'').slice(-10)+'|'+String(c.cname||'').trim().toUpperCase();
+        var e=map[k];
+        if(!e){e=map[k]={cname:c.cname||'',mobile:c.mobile||'',address:'',models:[],n:0};}
+        var a=[c.address,c.area,c.city,c.pin].filter(Boolean).join(', ');
+        if(!e.address&&a)e.address=a;
+        if(c.model&&e.models.indexOf(c.model)===-1&&e.models.length<3)e.models.push(c.model);
+        if(c.id)e.n++;
+      });
+      var list=Object.keys(map).map(function(k){return map[k];}).slice(0,20);
+      window._qtCsList=list;
+      if(!list.length){box.innerHTML='<div style="font-size:12px;color:#64748b;margin-top:6px;">No customer found — type details below manually.</div>';return;}
+      box.innerHTML='<div style="max-height:200px;overflow:auto;margin-top:6px;">'+list.map(function(c,i){return '<div onclick="qtCustPick('+i+')" style="background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:7px 10px;margin-top:4px;cursor:pointer;font-size:12.5px;"><b>'+escHtml(c.cname)+'</b> | 📞 '+escHtml(c.mobile)+'<span style="float:right;color:#1d4ed8;">Select →</span><div style="font-size:11px;color:#64748b;">'+escHtml(c.address||'No address')+(c.models.length?' · '+escHtml(c.models.join(', ')):'')+'</div></div>';}).join('')+'</div>';
+    }catch(e){}
+  },350);
+}
+function qtCustPick(i){
+  var c=(window._qtCsList||[])[i];if(!c)return;
+  document.getElementById('qt-name').value=c.cname||'';
+  document.getElementById('qt-mobile').value=c.mobile||'';
+  document.getElementById('qt-addr').value=c.address||'';
+  document.getElementById('qt-cs-res').innerHTML='<div style="font-size:12px;color:#059669;margin-top:6px;">✅ Details filled — you can still edit them below.</div>';
+  document.getElementById('qt-cs').value='';
+}
 function qtPick(i){
   var p=(window._qtSugList||[])[i],row=window._qtSugRow;if(!p||!row)return;
   row.querySelector('.qt-code').value=p.part_code||'';row.querySelector('.qt-name').value=p.item_name||'';row.querySelector('.qt-price').value=p.unit_price||0;
@@ -8650,6 +8688,7 @@ async function openQuotation(ticketId){
   var inp='width:100%;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:13px;';
   ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:860px;width:96vw;max-height:92vh;display:flex;flex-direction:column;"><div class="modal-header"><h2>📄 Quotation'+(t?' — '+escHtml(t.id):'')+'</h2><button class="close-btn" onclick="document.getElementById(\'modal-qt\').remove()">✕</button></div>'
    +'<div class="modal-body" style="padding:14px;overflow:auto;">'
+   +'<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:10px;margin-bottom:10px;"><label style="font-size:12px;font-weight:700;color:#1d4ed8;">🔍 Search existing customer</label><input id="qt-cs" oninput="qtCustSearch(this.value)" placeholder="Mobile / Name..." autocomplete="off" style="'+inp+'margin-top:4px;"><div id="qt-cs-res"></div></div>'
    +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;"><div><label style="font-size:12px;font-weight:700;">Customer Name <span style="color:#dc2626">*</span></label><input id="qt-name" value="'+escHtml(t?t.cname||'':'')+'" style="'+inp+'"></div>'
    +'<div><label style="font-size:12px;font-weight:700;">Mobile <span style="color:#dc2626">*</span></label><input id="qt-mobile" inputmode="numeric" value="'+escHtml(t?t.mobile||'':'')+'" style="'+inp+'"></div>'
    +'<div style="grid-column:1/3"><label style="font-size:12px;font-weight:700;">Address</label><input id="qt-addr" value="'+escHtml(addr)+'" style="'+inp+'"></div></div>'
