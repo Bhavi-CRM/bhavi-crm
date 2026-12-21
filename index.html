@@ -312,6 +312,7 @@ tr:hover td{background:#f8fafc;}
     <div class="nav-item hidden" onclick="navigate('my-calls')" id="nav-my-calls"><span class="icon">📞</span><span>My Calls</span></div>
     <div class="nav-item hidden" onclick="navigate('my-report')" id="nav-my-report"><span class="icon">📊</span><span>My Report</span></div>
     <div class="nav-item hidden" onclick="navigate('km-report')" id="nav-km-report"><span class="icon">🛣️</span><span>KM Tracking</span></div>
+    <div class="nav-item" onclick="openQuotation()" id="nav-quotation"><span class="icon">📄</span><span>New Quotation</span></div>
     <div class="nav-item hidden" onclick="showPaymentQR()" id="nav-payment-qr"><span class="icon">💳</span><span>Payment QR</span></div>
     <div class="nav-item hidden" onclick="navigate('payment-collection')" id="nav-payment-collection"><span class="icon">💰</span><span>Payment Collection</span></div>
     <div class="nav-item hidden" onclick="navigate('cash-book')" id="nav-cash-book"><span class="icon">💵</span><span>Cash Book</span></div>
@@ -535,6 +536,7 @@ tr:hover td{background:#f8fafc;}
       <div style="display:flex;gap:6px;">
         <button class="btn btn-outline btn-sm" onclick="viewCallPhotos(viewingTicketId)" style="border-color:#0d9488;color:#0d9488;">📷 Photos</button>
         <button class="btn btn-outline btn-sm" onclick="printJobSheet()">🖨️ Print</button>
+        <button class="btn btn-outline btn-sm" id="btn-quote" style="display:none;border-color:#7c3aed;color:#7c3aed;" onclick="openQuotation(viewingTicketId)">📄 Quotation</button>
         <button class="btn btn-outline btn-sm" id="btn-share-js" style="display:none;border-color:#16a34a;color:#16a34a;" onclick="openJobSheetShareById(viewingTicketId)">📲 Share Job Sheet</button>
         <button class="btn btn-outline btn-sm" onclick="printLabel()" style="border-color:#7c3aed;color:#7c3aed;">🏷️ Label</button>
         <button class="close-btn" onclick="closeModal('modal-ticket')">✕</button>
@@ -7367,6 +7369,7 @@ async function viewTicket(id,autoPrint=false){
   const timeline=t.timeline||[];
 
   document.getElementById('modal-ticket-title').textContent=t.id+(isRepeatCall?' 🔁':'');
+  try{var _qb=document.getElementById('btn-quote');if(_qb)_qb.style.display=(['Warranty','Warranty Repeat','AMC'].includes(t.call_type||''))?'none':'';}catch(e){}
   try{var _shb=document.getElementById('btn-share-js');if(_shb)_shb.style.display=(_csEligible(t)&&_csKey(t))?'':'none';}catch(e){}
   document.getElementById('modal-ticket-sub').textContent=`${t.call_type} | ${t.service_type} | ${t.cname} | ${t.model}`+(isRepeatCall?' — RE-REPAIR':'');
 
@@ -8519,6 +8522,191 @@ async function whFillFullIds(){
   }
   alert('✅ Full SE ID filled on '+n+' entries.'+(skip?'\n'+skip+' could not be matched to a single call and were left as they are.':''));
   openWarrantyHealth();
+}
+
+// ===== QUOTATION (share as link, like the job sheet) =====
+const _QT_TERMS=[
+ 'This quotation is valid for 7 days from the date of issue.',
+ 'All prices are in Indian Rupees (INR) and are inclusive of GST, unless stated otherwise.',
+ 'Work will begin only after your approval of this quotation.',
+ 'Availability of parts is subject to stock and company supply.',
+ 'Payment is to be made on completion of the service / at the time of delivery.',
+ 'Prices and availability may change if this quotation is not approved within its validity period.'
+];
+function _qtMoney(n){return '₹'+Number(n||0).toLocaleString('en-IN',{maximumFractionDigits:2});}
+function _qtTotals(q){
+  var items=(q.items||[]).reduce(function(a,i){return a+(parseFloat(i.qty)||0)*(parseFloat(i.price)||0);},0);
+  var svc=parseFloat(q.service_charges)||0;
+  return {items:items,svc:svc,grand:items+svc};
+}
+function _qtSheetHTML(q,bw){
+  var E=function(v){return escHtml(v==null?'':String(v));};
+  var T=_qtTotals(q);
+  var dt=new Date(q.at||Date.now());
+  var dstr=dt.toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',year:'numeric'});
+  var vd=new Date(dt.getTime()+(q.valid_days||7)*86400000).toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',year:'numeric'});
+  var rows='',n=0;
+  (q.items||[]).forEach(function(i){
+    var a=(parseFloat(i.qty)||0)*(parseFloat(i.price)||0);
+    rows+='<tr><td class="c">'+(++n)+'</td><td>'+E(i.code||'')+'</td><td>'+E(i.name||'')+'</td><td class="c">'+(parseFloat(i.qty)||0)+'</td><td class="r">'+_qtMoney(i.price)+'</td><td class="r">'+_qtMoney(a)+'</td></tr>';
+  });
+  if(T.svc>0)rows+='<tr class="hl"><td class="c">'+(++n)+'</td><td></td><td>SERVICE / VISIT CHARGES</td><td class="c">1</td><td class="r">'+_qtMoney(T.svc)+'</td><td class="r">'+_qtMoney(T.svc)+'</td></tr>';
+  while(n<4)rows+='<tr><td class="c">'+(++n)+'</td><td></td><td></td><td></td><td></td><td></td></tr>';
+  var css='@page{size:A4;margin:0}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}:root{--b:#1f2a9c;--r:#e42430;--bt:#eef0fb;--rt:#fdecee}'
+   +'body{margin:0;background:#e5e7eb;font-family:Arial,Helvetica,sans-serif;color:#000}.bar{position:sticky;top:0;z-index:5;background:#1f2a9c;padding:8px 12px;display:flex;gap:8px;justify-content:center}.bar button{background:#fff;color:#1f2a9c;border:0;border-radius:6px;padding:8px 16px;font-weight:700;font-size:14px;cursor:pointer}'
+   +'.page{width:210mm;min-height:297mm;background:#fff;margin:8px auto;padding:6mm 8mm}'
+   +'.sec{border:1.4px solid var(--b);border-radius:3px;margin-bottom:2.5mm;overflow:hidden}.st{background:var(--b);color:#fff;border-bottom:2px solid var(--r);font-size:8.5px;font-weight:800;letter-spacing:1px;padding:2px 8px;text-transform:uppercase}'
+   +'.sb{padding:2.2mm 3mm;display:grid;gap:5px 14px}.il{display:flex;gap:6px;align-items:baseline;border-bottom:1px dotted #000;padding-bottom:1px}.il .l{font-size:8px;font-weight:800;color:var(--b);text-transform:uppercase;white-space:nowrap}.il .v{font-size:11px;font-weight:700}.il.big .v{font-size:13px;font-weight:800}'
+   +'table{width:100%;border-collapse:collapse}th{background:var(--bt);color:var(--b);border:1px solid var(--b);font-size:8.5px;padding:3px}td{border:1px solid #9aa0d6;font-size:10px;padding:2px 5px;height:6.6mm}td.c{text-align:center}td.r{text-align:right}tr.hl td{background:var(--rt);font-weight:900}tr.gt td{background:var(--bt);color:var(--b);font-weight:900;font-size:12.5px}'
+   +'.tm{font-size:9.5px;line-height:1.55;padding-left:16px;margin:0}.fb{background:var(--r);color:#fff;text-align:center;font-weight:800;font-size:9.5px;padding:1.6mm;border-radius:3px;margin-top:3mm}'
+   +'@media print{body{background:#fff}.bar{display:none}.page{margin:0}}';
+  if(bw)css+=':root{--b:#000;--r:#000;--bt:#e8e8e8;--rt:#e8e8e8}.st{background:#e8e8e8!important;color:#000!important;border-bottom:1.5px solid #000!important}.il .l{color:#000!important}th{color:#000!important}td{border-color:#000!important}.fb{background:#fff!important;color:#000!important;border:1.5px solid #000}';
+  var hdr=bw?('<div style="display:flex;align-items:center;gap:10px;margin:0 0 2mm">'+((typeof logoData!=='undefined'&&logoData)?'<img src="'+logoData+'" style="max-height:13mm;max-width:45mm;object-fit:contain">':'')+'<div style="font-size:15px;font-weight:900">BHAVI ELECTRONICS &amp; AUTOMATION</div></div>'):('<img src="'+_CS_BANNER+'" style="display:block;width:100%;height:auto;margin:0 0 2mm">');
+  var h='<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Quotation '+E(q.id)+'</title><style>'+css+'</style></head><body>';
+  h+='<div class="bar"><button onclick="window.print()">🖨️ Print / Save as PDF</button></div><div class="page">'+hdr
+   +'<div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid var(--b);padding-bottom:2mm;margin-bottom:3mm"><div style="font-size:9px;font-weight:600;line-height:1.4">101, Shivalik-10, Opp. SBI Zonal Office, S.M. Road, Ambawadi, Ahmedabad-380015<br><b>Call: 079-26306293/94 | +91 9574004969</b></div>'
+   +'<div style="text-align:right"><div style="font-size:15px;font-weight:900;color:var(--b);letter-spacing:.5px">QUOTATION</div><div style="margin-top:2px"><span style="display:inline-block;border:2px solid var(--r);color:var(--r);font-weight:900;font-size:13px;padding:1px 8px;border-radius:4px">'+E(q.id)+'</span></div><div style="font-size:9.5px">Date: <b>'+dstr+'</b> &nbsp;|&nbsp; Valid until: <b>'+vd+'</b></div></div></div>'
+   +'<div class="sec"><div class="st">Quotation For</div><div class="sb" style="grid-template-columns:1fr 1fr;align-items:start"><div style="display:grid;gap:5px"><div class="il big"><span class="l">Name</span><span class="v">'+E(q.cname)+'</span></div><div class="il big"><span class="l">Mobile</span><span class="v">'+E(q.mobile)+'</span></div></div><div style="display:grid;gap:5px"><div class="il" style="align-items:flex-start;min-height:30px"><span class="l">Address</span><span class="v" style="font-size:9.5px">'+E(q.address)+'</span></div>'+(q.ticket_id?'<div class="il"><span class="l">Ticket ID</span><span class="v">'+E(q.ticket_id)+'</span></div>':'')+'</div></div></div>'
+   +'<div class="sec"><div class="st">Parts &amp; Charges</div><div class="sb" style="display:block"><table><thead><tr><th style="width:6%">No.</th><th style="width:22%">Part Code</th><th style="width:36%">Description</th><th style="width:8%">Qty</th><th style="width:13%">Rate</th><th style="width:15%">Amount</th></tr></thead><tbody>'+rows+'<tr class="gt"><td colspan="5" class="r">Total Amount (incl. GST)</td><td class="r">'+_qtMoney(T.grand)+'</td></tr></tbody></table></div></div>'
+   +(q.notes?'<div class="sec"><div class="st">Remarks</div><div class="sb" style="display:block;font-size:10px">'+E(q.notes)+'</div></div>':'')
+   +'<div class="sec"><div class="st">Terms &amp; Conditions</div><div class="sb" style="display:block"><ol class="tm">'+(q.terms||[]).map(function(t){return '<li>'+E(t)+'</li>';}).join('')+'</ol></div></div>'
+   +'<div class="fb">★ Thank you for choosing Bhavi Electronics &amp; Automation ★ &nbsp;|&nbsp; For any query call 079-26306293/94 | +91 9574004969</div></div>';
+  h+='<script>(function(){function f(){if(window.matchMedia&&matchMedia("print").matches)return;document.querySelector(".page").style.zoom=Math.min(1,window.innerWidth/800);}f();window.addEventListener("resize",f);})();<\/script></body></html>';
+  return h;
+}
+// Public link: ?qt=<id>&k=<key>  (stored)  or  ?qd=<encoded data>  (fallback when the quotations table does not exist yet)
+function _qtEnc(o){var b=new TextEncoder().encode(JSON.stringify(o));var s='';b.forEach(function(c){s+=String.fromCharCode(c);});return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+function _qtDec(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return JSON.parse(new TextDecoder().decode(u));}
+(function(){
+  var p=new URLSearchParams(window.location.search);
+  if(!p.has('qt')&&!p.has('qd'))return;
+  window.addEventListener('DOMContentLoaded',async function(){
+    var bad=function(m){document.open();document.write('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:Arial;padding:30px;text-align:center"><h3>Quotation not available</h3><p>'+m+' Please contact Bhavi Electronics: 079-26306293/94</p></body>');document.close();};
+    try{
+      var q=null;
+      if(p.has('qd')){q=_qtDec(p.get('qd'));}
+      else{var r=(await sb('quotations','GET',null,'?id=eq.'+encodeURIComponent(p.get('qt'))))[0];if(r&&r.key===p.get('k'))q=r.data;}
+      if(!q){bad('This link is not valid.');return;}
+      if(Date.now()-new Date(q.at||0).getTime()>15*86400000){bad('This link has expired (links are valid for 15 days).');return;}
+      document.open();document.write(_qtSheetHTML(q));document.close();
+    }catch(e){bad('Unable to load the quotation.');}
+  });
+})();
+// ---- builder ----
+function _qtRowHtml(it){
+  it=it||{};
+  return '<tr class="qt-row"><td style="padding:3px;"><input class="qt-code" value="'+escHtml(it.code||'')+'" placeholder="Part code" autocomplete="off" oninput="qtSuggest(this)" style="width:100%;border:1px solid var(--border);border-radius:6px;padding:6px;font-size:12px;"></td>'
+   +'<td style="padding:3px;"><input class="qt-name" value="'+escHtml(it.name||'')+'" placeholder="Description" oninput="qtSuggest(this)" autocomplete="off" style="width:100%;border:1px solid var(--border);border-radius:6px;padding:6px;font-size:12px;"></td>'
+   +'<td style="padding:3px;width:54px;"><input class="qt-qty" type="number" min="1" value="'+(it.qty||1)+'" oninput="qtCalc()" style="width:100%;border:1px solid var(--border);border-radius:6px;padding:6px;font-size:12px;"></td>'
+   +'<td style="padding:3px;width:84px;"><input class="qt-price" type="number" min="0" value="'+(it.price!=null?it.price:'')+'" placeholder="₹ Rate" oninput="qtCalc()" style="width:100%;border:1px solid var(--border);border-radius:6px;padding:6px;font-size:12px;"></td>'
+   +'<td class="qt-amt" style="padding:3px 6px;width:80px;text-align:right;font-size:12px;font-weight:700;">₹0</td>'
+   +'<td style="padding:3px;width:28px;"><button type="button" onclick="this.closest(\'tr\').remove();qtCalc();" style="background:#fee2e2;border:0;border-radius:6px;color:#b91c1c;cursor:pointer;padding:4px 7px;">✕</button></td></tr>';
+}
+function qtAddRow(it){var tb=document.getElementById('qt-rows');if(!tb)return;tb.insertAdjacentHTML('beforeend',_qtRowHtml(it));qtCalc();}
+function qtCalc(){
+  var tot=0;
+  document.querySelectorAll('#qt-rows .qt-row').forEach(function(r){
+    var a=(parseFloat(r.querySelector('.qt-qty').value)||0)*(parseFloat(r.querySelector('.qt-price').value)||0);
+    r.querySelector('.qt-amt').textContent=_qtMoney(a);tot+=a;
+  });
+  tot+=parseFloat(document.getElementById('qt-svc').value)||0;
+  var g=document.getElementById('qt-grand');if(g)g.textContent=_qtMoney(tot);
+}
+function qtSuggest(inp){
+  var box=document.getElementById('qt-sug');if(!box){box=document.createElement('div');box.id='qt-sug';box.style.cssText='position:fixed;z-index:100000;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.2);max-height:240px;overflow:auto;display:none;';document.body.appendChild(box);}
+  var v=(inp.value||'').trim().toLowerCase();
+  if(v.length<2){box.style.display='none';return;}
+  var res=(allInventory||[]).filter(function(p){return (String(p.part_code||'').toLowerCase().indexOf(v)!==-1)||(String(p.item_name||'').toLowerCase().indexOf(v)!==-1);}).slice(0,8);
+  if(!res.length){box.style.display='none';return;}
+  var r=inp.getBoundingClientRect();box.style.left=Math.max(4,r.left)+'px';box.style.top=(r.bottom+2)+'px';box.style.width=Math.max(280,r.width)+'px';
+  window._qtSugRow=inp.closest('tr');window._qtSugList=res;
+  box.innerHTML=res.map(function(p,i){return '<div onmousedown="event.preventDefault();qtPick('+i+')" ontouchstart="qtPick('+i+')" style="padding:7px 10px;font-size:12px;border-bottom:1px solid #f1f5f9;cursor:pointer;"><b>'+escHtml(p.part_code||'')+'</b> — '+escHtml(p.item_name||'')+' <span style="color:#1d4ed8;float:right;">'+_qtMoney(p.unit_price||0)+'</span></div>';}).join('');
+  box.style.display='block';
+}
+function qtPick(i){
+  var p=(window._qtSugList||[])[i],row=window._qtSugRow;if(!p||!row)return;
+  row.querySelector('.qt-code').value=p.part_code||'';row.querySelector('.qt-name').value=p.item_name||'';row.querySelector('.qt-price').value=p.unit_price||0;
+  var b=document.getElementById('qt-sug');if(b)b.style.display='none';qtCalc();
+}
+async function openQuotation(ticketId){
+  var ex=document.getElementById('modal-qt');if(ex)ex.remove();
+  var t=null;
+  if(ticketId){try{t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(ticketId)))[0];}catch(e){t=(allTickets||[]).find(function(x){return x.id===ticketId;});}}
+  var addr=t?[t.address,t.area,t.city,t.pin].filter(Boolean).join(', '):'';
+  var ov=document.createElement('div');ov.id='modal-qt';ov.className='modal-overlay';
+  var inp='width:100%;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:13px;';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:860px;width:96vw;max-height:92vh;display:flex;flex-direction:column;"><div class="modal-header"><h2>📄 Quotation'+(t?' — '+escHtml(t.id):'')+'</h2><button class="close-btn" onclick="document.getElementById(\'modal-qt\').remove()">✕</button></div>'
+   +'<div class="modal-body" style="padding:14px;overflow:auto;">'
+   +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;"><div><label style="font-size:12px;font-weight:700;">Customer Name <span style="color:#dc2626">*</span></label><input id="qt-name" value="'+escHtml(t?t.cname||'':'')+'" style="'+inp+'"></div>'
+   +'<div><label style="font-size:12px;font-weight:700;">Mobile <span style="color:#dc2626">*</span></label><input id="qt-mobile" inputmode="numeric" value="'+escHtml(t?t.mobile||'':'')+'" style="'+inp+'"></div>'
+   +'<div style="grid-column:1/3"><label style="font-size:12px;font-weight:700;">Address</label><input id="qt-addr" value="'+escHtml(addr)+'" style="'+inp+'"></div></div>'
+   +'<div style="font-size:12px;font-weight:700;margin-bottom:4px;">Parts / Accessories <span style="font-weight:400;color:#6b7280;">(type a part code or name to pick from inventory — rate = MRP, you can edit it)</span></div>'
+   +'<div style="overflow:auto;"><table style="width:100%;border-collapse:collapse;min-width:560px;"><thead><tr style="background:#f8fafc;font-size:11px;"><th style="text-align:left;padding:4px;">Part Code</th><th style="text-align:left;padding:4px;">Description</th><th style="padding:4px;">Qty</th><th style="padding:4px;">Rate ₹</th><th style="padding:4px;text-align:right;">Amount</th><th></th></tr></thead><tbody id="qt-rows"></tbody></table></div>'
+   +'<button type="button" class="btn btn-outline btn-sm" style="margin-top:6px;" onclick="qtAddRow()">➕ Add Part / Accessory</button>'
+   +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px;"><div><label style="font-size:12px;font-weight:700;">Service / Visit Charges ₹</label><input id="qt-svc" type="number" min="0" value="'+(t?(parseFloat(t.labor)||parseFloat(t.service_charges)||0):0)+'" oninput="qtCalc()" style="'+inp+'"></div>'
+   +'<div style="text-align:right;align-self:end;font-size:14px;">Total (incl. GST): <b id="qt-grand" style="font-size:18px;color:#1d4ed8;">₹0</b></div></div>'
+   +'<div style="margin-top:10px;"><label style="font-size:12px;font-weight:700;">Remarks (optional)</label><input id="qt-notes" style="'+inp+'" placeholder="e.g. Estimate for head replacement"></div>'
+   +'<div style="margin-top:10px;"><label style="font-size:12px;font-weight:700;">Terms &amp; Conditions <span style="font-weight:400;color:#6b7280;">(one per line — you can edit)</span></label><textarea id="qt-terms" rows="5" style="'+inp+'resize:vertical;">'+escHtml(_QT_TERMS.join('\n'))+'</textarea></div>'
+   +'</div><div class="modal-footer" style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-outline" onclick="document.getElementById(\'modal-qt\').remove()">Cancel</button><button class="btn btn-outline" onclick="qtSave(false)">🖨️ Print (B/W)</button><button class="btn btn-primary" style="background:#16a34a;border-color:#16a34a;" onclick="qtSave(true)">📲 Save &amp; Share</button></div></div>';
+  document.body.appendChild(ov);
+  window._qtTicketId=t?t.id:'';
+  var sp=(t&&t.spares||[]).filter(function(s){return s.code||s.name;});
+  if(sp.length)sp.forEach(function(s){qtAddRow({code:s.code,name:s.name,qty:s.qty||1,price:s.price||0});});else qtAddRow();
+  qtCalc();
+}
+function _qtCollect(){
+  var items=[];
+  document.querySelectorAll('#qt-rows .qt-row').forEach(function(r){
+    var name=r.querySelector('.qt-name').value.trim(),code=r.querySelector('.qt-code').value.trim();
+    var qty=parseFloat(r.querySelector('.qt-qty').value)||0,price=parseFloat(r.querySelector('.qt-price').value)||0;
+    if((name||code)&&qty>0)items.push({code:code,name:name,qty:qty,price:price});
+  });
+  return {
+    cname:document.getElementById('qt-name').value.trim(),mobile:document.getElementById('qt-mobile').value.trim(),
+    address:document.getElementById('qt-addr').value.trim(),items:items,
+    service_charges:parseFloat(document.getElementById('qt-svc').value)||0,notes:document.getElementById('qt-notes').value.trim(),
+    terms:document.getElementById('qt-terms').value.split('\n').map(function(x){return x.trim();}).filter(Boolean)
+  };
+}
+async function qtSave(share){
+  var q=_qtCollect();
+  if(!q.cname){alert('Please enter the customer name.');return;}
+  if(!q.mobile){alert('Please enter the mobile number.');return;}
+  if(!q.items.length&&!q.service_charges){alert('Please add at least one part or a service charge.');return;}
+  var d=new Date();
+  q.id='QT-'+d.toISOString().slice(2,10).replace(/-/g,'')+'-'+Math.floor(1000+Math.random()*9000);
+  q.key='k'+Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
+  q.at=d.toISOString();q.valid_days=7;q.by=currentUser.name;q.ticket_id=window._qtTicketId||'';
+  if(!share){var w=window.open('','_blank','width=860,height=1000');if(w){w.document.write(_qtSheetHTML(q,true));w.document.close();}return;}
+  var link='',stored=false;
+  try{await sb('quotations','POST',{id:q.id,key:q.key,data:q,created_by:q.by});stored=true;}catch(e){stored=false;}
+  var base=location.origin+location.pathname;
+  link=stored?base+'?qt='+encodeURIComponent(q.id)+'&k='+encodeURIComponent(q.key):base+'?qd='+_qtEnc(q);
+  if(q.ticket_id){
+    try{
+      var t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(q.ticket_id)))[0];
+      var tl=[...(await _freshTimeline(q.ticket_id,t)),{action:'Quotation Shared',by:currentUser.name,at:q.at,note:q.id+' — Total '+_qtMoney(_qtTotals(q).grand)}];
+      await sb('tickets','PATCH',{timeline:tl,updated_at:new Date().toISOString()},'?id=eq.'+encodeURIComponent(q.ticket_id));
+    }catch(e){}
+  }
+  var m=document.getElementById('modal-qt');if(m)m.remove();
+  openQuotationShare(q,link,stored);
+}
+function openQuotationShare(q,link,stored){
+  var ex=document.getElementById('modal-qt-share');if(ex)ex.remove();
+  var mob=String(q.mobile||'').replace(/\D/g,'').slice(-10);
+  var msg='Dear '+q.cname+', thank you for contacting Bhavi Electronics & Automation. Please find your quotation ('+q.id+') for '+_qtMoney(_qtTotals(q).grand)+' here: '+link+'\n\nThis quotation is valid for 7 days. For any query, please call 079-26306293/94.';
+  window._qtLast={q:q};
+  var ov=document.createElement('div');ov.id='modal-qt-share';ov.className='modal-overlay';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:420px;"><div class="modal-header"><h2>✅ Quotation Ready</h2><button class="close-btn" onclick="document.getElementById(\'modal-qt-share\').remove()">✕</button></div><div class="modal-body" style="padding:16px;display:flex;flex-direction:column;gap:10px;">'
+   +'<div style="font-size:13px;">Quotation <b>'+escHtml(q.id)+'</b> for <b>'+escHtml(q.cname)+'</b> — total <b>'+_qtMoney(_qtTotals(q).grand)+'</b>. The link stays valid for 15 days.</div>'
+   +(stored?'':'<div style="font-size:11px;color:#b45309;background:#fffbeb;border-radius:8px;padding:8px;">Note: the "quotations" table is not set up yet, so this link carries the quotation inside it (works fine, but it is long). Ask admin to create the table for shorter links.</div>')
+   +(mob?'<a class="btn btn-primary" target="_blank" rel="noopener" href="https://wa.me/91'+mob+'?text='+encodeURIComponent(msg)+'" style="text-align:center;text-decoration:none;background:#16a34a;border-color:#16a34a">📲 Send on WhatsApp</a>':'')
+   +'<button class="btn btn-outline" id="qt-copy">🔗 Copy Link</button>'
+   +'<button class="btn btn-outline" onclick="var w=window.open(\'\',\'_blank\',\'width=860,height=1000\');if(w){w.document.write(_qtSheetHTML(window._qtLast.q,true));w.document.close();}">🖨️ Print (B/W)</button>'
+   +'<a class="btn btn-outline" target="_blank" rel="noopener" href="'+escHtml(link)+'" style="text-align:center;text-decoration:none">👁 View Quotation</a></div></div>';
+  document.body.appendChild(ov);
+  document.getElementById('qt-copy').onclick=function(){try{navigator.clipboard.writeText(link);this.textContent='✅ Copied';}catch(e){prompt('Copy link',link);}};
 }
 
 function showForceStatusRemarkModal(id,t,newStatus){
