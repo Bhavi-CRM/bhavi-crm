@@ -1253,6 +1253,7 @@ async function sb(t,m='GET',b=null,q=''){
   const h={'apikey':SB_KEY,'Authorization':`Bearer ${SB_KEY}`,'Content-Type':'application/json','Prefer':m==='POST'?'return=representation':m==='PATCH'?'return=representation':''};
   if(m==='GET'){h['Range-Unit']='items';h['Range']='0-9999';}
   const o={method:m,headers:h};if(b)o.body=JSON.stringify(b);
+  if(m!=='GET'&&t==='tickets')window._tkCache=null;
   const r=await fetch(url,o);if(!r.ok){const e=await r.text();throw new Error(e);}
   const tx=await r.text();const first=tx?JSON.parse(tx):[];
   // Supabase silently caps every response at its max-rows (1000) no matter what Range we ask for,
@@ -1280,20 +1281,73 @@ async function sb(t,m='GET',b=null,q=''){
 // the end of the data - it can just mean the server truncated it. The only
 // reliable end-of-data signal is an empty batch, and the next offset must
 // advance by what we actually received, not by our requested batchSize.
+// Dashboard / All Tickets both pull every ticket; going back and forth between them
+// (or opening a ticket and returning) re-downloaded the whole table each time.
+// Reuse the last result for 45 s — any write to tickets through sb() clears it.
+async function _sbTicketsCached(q){
+  const c=window._tkCache;
+  if(c&&c.q===q&&Date.now()-c.at<45000)return c.data;
+  // List pages never need the heavy image/blob columns (signature, job-sheet photo,
+  // attachments — ~45% of the whole table's size). Every place that actually
+  // uses them fetches the single ticket fresh, so leave them out of the bulk load.
+  let qq=q;
+  try{
+    if(!/[?&]select=/.test(q)){
+      if(!window._tkListCols){
+        const one=await sb('tickets','GET',null,'?limit=1');
+        if(one&&one[0]){
+          const heavy={customer_signature:1,jobsheet_photo:1,attachments:1};
+          window._tkListCols=Object.keys(one[0]).filter(function(k){return !heavy[k];}).join(',');
+        }
+      }
+      if(window._tkListCols)qq=q+(q.indexOf('?')===-1?'?':'&')+'select='+window._tkListCols;
+    }
+  }catch(e){qq=q;}
+  let data;
+  try{data=await sbAll('tickets',qq);}catch(e){data=await sbAll('tickets',q);}
+  if(qq!==q&&(!data||!data.length)){data=await sbAll('tickets',q);}
+  window._tkCache={q:q,at:Date.now(),data:data};
+  return data;
+}
 async function sbAll(t,q='',batchSize=1000){
-  let all=[],offset=0;
   const base=q.includes('?')?q:'?'+q;
-  const sep=base.includes('?')?'&':'?';
-  for(let guard=0;guard<500;guard++){ // safety cap against a runaway loop
-    const h={'apikey':SB_KEY,'Authorization':`Bearer ${SB_KEY}`,'Content-Type':'application/json','Range-Unit':'items','Range':offset+'-'+(offset+batchSize-1)};
-    const url=`${SB_URL}/rest/v1/${t}${base}`;
-    const r=await fetch(url,{method:'GET',headers:h});
-    if(!r.ok)break;
-    const tx=await r.text();
-    const batch=tx?JSON.parse(tx):[];
+  const url=`${SB_URL}/rest/v1/${t}${base}`;
+  const hdr=(from,to,cnt)=>{const h={'apikey':SB_KEY,'Authorization':`Bearer ${SB_KEY}`,'Content-Type':'application/json','Range-Unit':'items','Range':from+'-'+to};if(cnt)h['Prefer']='count=exact';return h;};
+  // First page also asks for the total row count, so the remaining pages can be
+  // fetched IN PARALLEL (and we skip the extra "empty page" round-trip) instead of
+  // one slow page after another.
+  let all=[];
+  const r=await fetch(url,{method:'GET',headers:hdr(0,batchSize-1,true)});
+  if(!r.ok)return all;
+  const tx=await r.text();
+  const first=tx?JSON.parse(tx):[];
+  if(!Array.isArray(first)||!first.length)return Array.isArray(first)?first:[];
+  all=first;
+  let total=NaN;
+  try{const cr=r.headers.get('Content-Range')||'';const m=cr.match(/\/(\d+)$/);if(m)total=parseInt(m[1]);}catch(e){}
+  if(!isNaN(total)){
+    if(first.length>=total)return all;
+    const step=first.length; // server may cap below batchSize
+    const offs=[];for(let o=step;o<total;o+=step)offs.push(o);
+    for(let k=0;k<offs.length;k+=4){
+      const part=await Promise.all(offs.slice(k,k+4).map(async o=>{
+        const rr=await fetch(url,{method:'GET',headers:hdr(o,o+step-1,false)});
+        if(!rr.ok)return [];
+        const tt=await rr.text();const b=tt?JSON.parse(tt):[];return Array.isArray(b)?b:[];
+      }));
+      part.forEach(b=>{all=all.concat(b);});
+    }
+    return all;
+  }
+  // Fallback (no count header): sequential until an empty page.
+  let offset=first.length;
+  for(let guard=0;guard<500;guard++){
+    const rr=await fetch(url,{method:'GET',headers:hdr(offset,offset+batchSize-1,false)});
+    if(!rr.ok)break;
+    const tt=await rr.text();
+    const batch=tt?JSON.parse(tt):[];
     if(!batch.length)break;
-    all=all.concat(batch);
-    offset+=batch.length;
+    all=all.concat(batch);offset+=batch.length;
   }
   return all;
 }
@@ -4467,7 +4521,7 @@ async function renderDashboard(){
     // its Carry In calls — CSP On Site volume is high and not this WC's
     // concern, they only need CSP's Carry In counter-work.
     else if(window._isFullWC){q='?or=(wc_type.eq.ICP,wc_type.is.null,and(wc_type.eq.CSP,service_type.eq.Carry In))&order=created_at.desc';}
-    try{allTickets=await sbAll('tickets',q);}catch(qe){allTickets=await sbAll('tickets','?order=created_at.desc');}
+    try{allTickets=await _sbTicketsCached(q);}catch(qe){allTickets=await sbAll('tickets','?order=created_at.desc');}
     // Dashboard period filter
     const _dpf=window._dashPeriod||'all';
     const _dpFrom=window._dashFromDate||null;const _dpTo=window._dashToDate||null;
@@ -5735,7 +5789,7 @@ async function renderTickets(){
       }
       // ACCT001: no wc_type filter — sees all tickets (CSP + ICP)
     }
-    try{allTickets=await sbAll('tickets',q);}catch(qe){allTickets=await sbAll('tickets','?order=created_at.desc');}
+    try{allTickets=await _sbTicketsCached(q);}catch(qe){allTickets=await sbAll('tickets','?order=created_at.desc');}
     renderTicketTable();
   }
   catch(e){document.getElementById('page-content').innerHTML=`<div class="alert alert-warning">Error: ${e.message}</div>`;}
