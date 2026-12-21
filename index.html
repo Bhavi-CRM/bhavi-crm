@@ -1253,7 +1253,7 @@ async function sb(t,m='GET',b=null,q=''){
   const h={'apikey':SB_KEY,'Authorization':`Bearer ${SB_KEY}`,'Content-Type':'application/json','Prefer':m==='POST'?'return=representation':m==='PATCH'?'return=representation':''};
   if(m==='GET'){h['Range-Unit']='items';h['Range']='0-9999';}
   const o={method:m,headers:h};if(b)o.body=JSON.stringify(b);
-  if(m!=='GET'&&t==='tickets')window._tkCache=null;
+  if(m!=='GET'&&t==='tickets'){window._tkCache=null;window._claimCache=null;}
   const r=await fetch(url,o);if(!r.ok){const e=await r.text();throw new Error(e);}
   const tx=await r.text();const first=tx?JSON.parse(tx):[];
   // Supabase silently caps every response at its max-rows (1000) no matter what Range we ask for,
@@ -9813,9 +9813,23 @@ async function getBagQtyByCode(engineerName,code){
   const esRows=await sb('eng_stock','GET',null,`?owner=eq.${encodeURIComponent(engineerName)}&part_id=in.(${ids.join(',')})`).catch(()=>[]);
   return esRows.reduce((a,e)=>a+(e.qty||0),0);
 }
+// One shared fetch of every still-open ticket's spares, reused for 30 s by all the
+// reservation checks (they used to each download the whole list again — dozens of
+// ~320 kB requests in a row when several pending parts were re-checked together).
+// Any write to the tickets table through sb() clears it, so decisions stay fresh.
+async function _openTicketsForClaims(){
+  const c=window._claimCache;
+  if(c&&c.data&&Date.now()-c.at<30000)return c.data;
+  if(c&&c.promise)return c.promise;
+  const p=sb('tickets','GET',null,`?status=not.in.${_prExcl()}&select=id,spares,created_at,service_type,assigned_name&order=created_at.asc`)
+    .then(function(d){window._claimCache={data:d,at:Date.now()};return d;})
+    .catch(function(e){console.warn('claims query failed:',e&&e.message);window._claimCache=null;return[];});
+  window._claimCache={promise:p,at:Date.now()};
+  return p;
+}
 async function getPartClaims(code){
   if(!code)return[];
-  const openTickets=await sb('tickets','GET',null,`?status=not.in.${_prExcl()}&select=id,spares,created_at,service_type,assigned_name&order=created_at.asc`).catch(e=>{console.warn('getPartClaims query failed:',e&&e.message);return[];});
+  const openTickets=await _openTicketsForClaims();
   const claims=[];
   const _bagCache={};
   for(const t of openTickets){
@@ -9852,7 +9866,7 @@ async function getEffectivePartQty(code,companyQty,excludeTicketId){
 // for the same code is irrelevant to what's sitting in THIS bag).
 async function getEngBagClaims(engineerName,code){
   if(!engineerName||!code)return[];
-  const openTickets=await sb('tickets','GET',null,`?status=not.in.${_prExcl()}&assigned_name=eq.${encodeURIComponent(engineerName)}&select=id,spares,created_at&order=created_at.asc`).catch(e=>{console.warn('getEngBagClaims query failed:',e&&e.message);return[];});
+  const openTickets=(await _openTicketsForClaims()).filter(function(t){return t.assigned_name===engineerName;});
   const claims=[];
   for(const t of openTickets){
     for(const s of (t.spares||[])){
