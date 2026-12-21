@@ -13682,7 +13682,7 @@ async function renderPaymentCollection(view){
   pc.innerHTML='<div class="loading">Loading...</div>';
   try{
     const canManage=_pcCanManage();
-    let q='?payment_mode=not.is.null&select=id,cname,mobile,area,model,status,service_type,call_type,payment_splits,payment_mode,service_charges,final_charges,labor,other_charge,spares,updated_at,assigned_to,assigned_name,payment_received,payment_received_at,payment_received_by,payment_collected_by,payment_collected_by_id,invoice_done,invoice_no&order=updated_at.desc';
+    let q='?payment_mode=not.is.null&select=id,cname,se_call_id,mobile,area,model,status,service_type,call_type,payment_splits,payment_mode,service_charges,final_charges,labor,other_charge,spares,updated_at,assigned_to,assigned_name,payment_received,payment_received_at,payment_received_by,payment_collected_by,payment_collected_by_id,invoice_done,invoice_no&order=updated_at.desc';
     if(!canManage){
       // A Carry-In device's payment is attributed to whoever actually
       // COLLECTED it at handover (payment_collected_by_id), which is often
@@ -13701,7 +13701,7 @@ async function renderPaymentCollection(view){
         // Column(s) not added yet — retry without them so the page still
         // works (falls back to the old assigned_to-only visibility).
         const myId=currentUser.eng_id||currentUser.user_id;
-        let q2='?payment_mode=not.is.null&select=id,cname,mobile,area,model,status,service_type,call_type,payment_mode,service_charges,final_charges,labor,other_charge,spares,updated_at,assigned_to,assigned_name,payment_received,payment_received_at,payment_received_by,invoice_done,invoice_no&order=updated_at.desc';
+        let q2='?payment_mode=not.is.null&select=id,cname,se_call_id,mobile,area,model,status,service_type,call_type,payment_mode,service_charges,final_charges,labor,other_charge,spares,updated_at,assigned_to,assigned_name,payment_received,payment_received_at,payment_received_by,invoice_done,invoice_no&order=updated_at.desc';
         if(!canManage)q2+='&assigned_to=eq.'+encodeURIComponent(myId);
         tickets=await sb('tickets','GET',null,q2);
       }else if(_qmsg.indexOf('payment_received')!==-1){
@@ -13806,7 +13806,7 @@ async function renderPaymentCollection(view){
           }
           return '<tr>'
             +'<td>'+(t.updated_at?new Date(t.updated_at).toLocaleDateString('en-IN'):'-')+'</td>'
-            +'<td>'+(t._isFt?'<b style="color:#7c3aed;">'+escHtml(t.id)+'</b>':(canManage?'<a href="javascript:void(0)" onclick="viewTicket(\''+t.id+'\')" style="color:var(--primary);font-weight:700;">'+escHtml(t.id)+'</a>':'<b>'+escHtml(t.id)+'</b>'))+'</td>'
+            +'<td>'+(t._isFt?'<b style="color:#7c3aed;">'+escHtml(t.id)+'</b>':(canManage?'<a href="javascript:void(0)" onclick="viewTicket(\''+t.id+'\')" style="color:var(--primary);font-weight:700;">'+escHtml(t.id)+'</a>':'<b>'+escHtml(t.id)+'</b>'))+(t.se_call_id?'<div style="margin-top:3px;"><span style="display:inline-block;font-size:10px;font-weight:700;background:#f1f5f9;color:#0f172a;border:1px solid #94a3b8;border-radius:4px;padding:1px 5px;white-space:nowrap;" title="SE Call ID">SE: '+escHtml(t.se_call_id)+'</span></div>':'')+'</td>'
             +'<td>'+escHtml(t.cname||'-')+'</td>'
             +'<td>'+escHtml(t.mobile||'-')+'</td>'
             +'<td>'+escHtml(t.area||'-')+'</td>'
