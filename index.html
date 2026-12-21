@@ -9780,6 +9780,8 @@ function askWarrantyOrChargeable(label){
 // Resolved By Phone / Pending for Delivery are excluded because those
 // already physically deducted it (baked into qty_in_stock already).
 const _PART_RESERVE_EXCLUDE='(Closed,Call Cancel,Customer Reject,Resolved By Phone,Pending for Delivery)';
+// Same list, but each status URL-encoded and quoted so spaces in names can't break the filter.
+function _prExcl(){return '('+['Closed','Call Cancel','Customer Reject','Resolved By Phone','Pending for Delivery'].map(function(x){return '"'+encodeURIComponent(x)+'"';}).join(',')+')';}
 // A part_code can exist as MORE THAN ONE row in inventory (a duplicate
 // created by a past import, a manual re-add, etc. — part_code isn't
 // enforced unique in this schema). Every stock check used to fetch just
@@ -9813,7 +9815,7 @@ async function getBagQtyByCode(engineerName,code){
 }
 async function getPartClaims(code){
   if(!code)return[];
-  const openTickets=await sb('tickets','GET',null,`?status=not.in.${_PART_RESERVE_EXCLUDE}&select=id,ticket_id,spares,created_at,service_type,assigned_name&order=created_at.asc`).catch(()=>[]);
+  const openTickets=await sb('tickets','GET',null,`?status=not.in.${_prExcl()}&select=id,spares,created_at,service_type,assigned_name&order=created_at.asc`).catch(e=>{console.warn('getPartClaims query failed:',e&&e.message);return[];});
   const claims=[];
   const _bagCache={};
   for(const t of openTickets){
@@ -9826,7 +9828,7 @@ async function getPartClaims(code){
           if(_bagCache[t.assigned_name]===undefined)_bagCache[t.assigned_name]=await getBagQtyByCode(t.assigned_name,code);
           if(_bagCache[t.assigned_name]>=(s.qty||1)){_bagCache[t.assigned_name]-=(s.qty||1);continue;}
         }
-        claims.push({ticketId:t.id,ticketLabel:t.ticket_id||t.id,qty:s.qty||1});
+        claims.push({ticketId:t.id,ticketLabel:t.id,qty:s.qty||1});
       }
     }
   }
@@ -9850,7 +9852,7 @@ async function getEffectivePartQty(code,companyQty,excludeTicketId){
 // for the same code is irrelevant to what's sitting in THIS bag).
 async function getEngBagClaims(engineerName,code){
   if(!engineerName||!code)return[];
-  const openTickets=await sb('tickets','GET',null,`?status=not.in.${_PART_RESERVE_EXCLUDE}&assigned_name=eq.${encodeURIComponent(engineerName)}&select=id,spares,created_at&order=created_at.asc`).catch(()=>[]);
+  const openTickets=await sb('tickets','GET',null,`?status=not.in.${_prExcl()}&assigned_name=eq.${encodeURIComponent(engineerName)}&select=id,spares,created_at&order=created_at.asc`).catch(e=>{console.warn('getEngBagClaims query failed:',e&&e.message);return[];});
   const claims=[];
   for(const t of openTickets){
     for(const s of (t.spares||[])){
