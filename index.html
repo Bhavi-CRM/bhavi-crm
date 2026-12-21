@@ -13677,7 +13677,7 @@ function pcShowBreakdown(ticketId){
     +'\nTotal: ₹'+b.total.toFixed(0));
 }
 async function renderPaymentCollection(view){
-  view=view==='received'?'received':'pending';
+  view=view==='received'?'received':(view==='later'?'later':'pending');
   const pc=document.getElementById('page-content');
   pc.innerHTML='<div class="loading">Loading...</div>';
   try{
@@ -13732,6 +13732,18 @@ async function renderPaymentCollection(view){
         });
       });
     }catch(e){}
+    // "Expected Later" (e.g. Company Bill / Credit — money will arrive after some
+    // days): stored as timeline entries on the ticket, no extra column needed.
+    try{
+      var _pids=tickets.filter(function(t){return !t._isFt&&!t.payment_received;}).map(function(t){return t.id;});
+      for(var _i=0;_i<_pids.length;_i+=60){
+        var _rows=await sb('tickets','GET',null,'?id=in.('+_pids.slice(_i,_i+60).map(encodeURIComponent).join(',')+')&select=id,timeline');
+        (_rows||[]).forEach(function(r){
+          var h=null;(r.timeline||[]).forEach(function(e){if(e.action==='Payment Expected Later')h=e;else if(e.action==='Payment Hold Removed')h=null;});
+          var tt=tickets.find(function(x){return x.id===r.id;});if(tt)tt._hold=h;
+        });
+      }
+    }catch(e){}
     window._pcTickets=tickets;
     if(!tickets.length){
       pc.innerHTML='<div class="alert alert-info">No payment-confirmed calls found'+(canManage?'.':' for you yet.')+'</div>';
@@ -13743,43 +13755,46 @@ async function renderPaymentCollection(view){
       // delivery handover) — otherwise fall back to the assigned engineer,
       // same as before.
       const k=t.payment_collected_by_id||t.assigned_to||'unassigned';
-      if(!byEng[k])byEng[k]={name:t.payment_collected_by||t.assigned_name||'Unassigned',pendingRows:[],receivedRows:[],pending:0,received:0};
+      if(!byEng[k])byEng[k]={name:t.payment_collected_by||t.assigned_name||'Unassigned',pendingRows:[],receivedRows:[],laterRows:[],pending:0,received:0,later:0};
       const amt=_pcAmount(t);
       if(t.payment_received){byEng[k].receivedRows.push(t);byEng[k].received+=amt;}
+      else if(t._hold){byEng[k].laterRows.push(t);byEng[k].later+=amt;}
       else{byEng[k].pendingRows.push(t);byEng[k].pending+=amt;}
     });
     const totalPending=Object.values(byEng).reduce(function(a,e){return a+e.pending;},0);
     const totalReceived=Object.values(byEng).reduce(function(a,e){return a+e.received;},0);
-    const pendingCount=tickets.filter(function(t){return!t.payment_received;}).length;
-    const receivedCount=tickets.length-pendingCount;
+    const totalLater=Object.values(byEng).reduce(function(a,e){return a+e.later;},0);
+    const laterCount=tickets.filter(function(t){return!t.payment_received&&t._hold;}).length;
+    const receivedCount=tickets.filter(function(t){return t.payment_received;}).length;
 
-    let html='<div class="kpi-grid" style="grid-template-columns:repeat('+(canManage?3:2)+',1fr);margin-bottom:14px;">'
+    let html='<div class="kpi-grid" style="grid-template-columns:repeat('+(canManage?4:3)+',1fr);margin-bottom:14px;">'
       +(canManage?'<div class="kpi-card"><div class="kpi-label">Total Calls</div><div class="kpi-value">'+tickets.length+'</div></div>':'')
       +'<div class="kpi-card" style="border-color:#d97706"><div class="kpi-label">Pending to Collect</div><div class="kpi-value" style="color:#d97706;font-size:20px;">₹'+totalPending.toFixed(0)+'</div></div>'
+      +'<div class="kpi-card" style="border-color:#7c3aed;cursor:pointer;" onclick="renderPaymentCollection(\'later\')"><div class="kpi-label">Expected Later</div><div class="kpi-value" style="color:#7c3aed;font-size:20px;">₹'+totalLater.toFixed(0)+'</div></div>'
       +'<div class="kpi-card" style="border-color:#0e9f6e"><div class="kpi-label">Received</div><div class="kpi-value" style="color:#0e9f6e;font-size:20px;">₹'+totalReceived.toFixed(0)+'</div></div>'
       +'</div>';
     html+='<div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:12px;">'
       +(view==='pending'
-        ?'<button class="btn btn-outline btn-sm" onclick="renderPaymentCollection(\'received\')">✅ View Received ('+receivedCount+')</button>'
+        ?'<button class="btn btn-outline btn-sm" style="border-color:#7c3aed;color:#7c3aed;" onclick="renderPaymentCollection(\'later\')">⏳ Expected Later ('+laterCount+')</button><button class="btn btn-outline btn-sm" onclick="renderPaymentCollection(\'received\')">✅ View Received ('+receivedCount+')</button>'
         :'<button class="btn btn-outline btn-sm" onclick="renderPaymentCollection(\'pending\')">⬅ Back to Pending</button>')
       +(canManage?'<button class="btn btn-success btn-sm" onclick="downloadPaymentCollectionExcel()">📊 Excel Download</button>':'')
       +'</div>';
 
-    const groupKey=view==='pending'?'pendingRows':'receivedRows';
+    const groupKey=view==='pending'?'pendingRows':(view==='later'?'laterRows':'receivedRows');
     const groups=Object.entries(byEng).filter(function(e){return e[1][groupKey].length;})
-      .sort(function(a,b){return view==='pending'?b[1].pending-a[1].pending:b[1].received-a[1].received;});
+      .sort(function(a,b){return view==='pending'?b[1].pending-a[1].pending:(view==='later'?b[1].later-a[1].later:b[1].received-a[1].received);});
     if(!groups.length){
-      html+='<div class="alert alert-info">'+(view==='pending'?'🎉 Nothing pending — everything collected!':'No received payments yet.')+'</div>';
+      html+='<div class="alert alert-info">'+(view==='pending'?'🎉 Nothing pending — everything collected!':(view==='later'?'No payments marked as Expected Later.':'No received payments yet.'))+'</div>';
     }
     groups.forEach(function([engId,g]){
       html+='<div class="card" style="margin-bottom:14px;">'
         +'<div class="section-header" style="margin-bottom:10px;"><h2>👷 '+escHtml(g.name)+'</h2>'
-        +(view==='pending'
+        +(view==='later'?'<span style="font-size:13px;font-weight:700;color:#7c3aed;">⏳ Expected Later: ₹'+g.later.toFixed(0)+'</span>':view==='pending'
           ?'<span style="font-size:13px;font-weight:700;color:'+(g.pending>0?'#d97706':'#0e9f6e')+';">⏳ Pending: ₹'+g.pending.toFixed(0)+'</span>'
           :'<span style="font-size:13px;font-weight:700;color:#0e9f6e;">✅ Received: ₹'+g.received.toFixed(0)+'</span>')
         +'</div>'
         +'<div class="table-wrap"><table><thead><tr>'
-        +'<th>Date</th><th>Ticket</th><th>Customer</th><th>Mobile</th><th>Area</th><th>Model</th><th>Amount</th><th>Mode</th><th>Invoice</th><th>'+(view==='pending'?'Received':'Received Info')+'</th>'
+        +'<th>Date</th><th>Ticket</th><th>Customer</th><th>Mobile</th><th>Area</th><th>Model</th><th>Amount</th><th>Mode</th><th>Invoice</th><th>'+(view==='received'?'Received Info':'Received')+'</th>'
         +'</tr></thead><tbody>'
         +g[groupKey].map(function(t){
           const amt=_pcAmount(t);
@@ -13790,6 +13805,14 @@ async function renderPaymentCollection(view){
               +(canManage?'<button class="btn btn-outline btn-sm" style="margin-top:4px;padding:2px 8px;font-size:10px;" onclick="pcToggleReceived(\''+t.id+'\',false)">Undo</button>':'');
           }else if(canManage){
             recvCell='<button class="btn btn-sm" style="background:#16a34a;color:#fff;border:none;" onclick="pcToggleReceived(\''+t.id+'\',true)">☐ Mark Received</button>';
+            if(view==='later'&&t._hold){
+              var _ed=t._hold.expected_date?new Date(t._hold.expected_date+'T00:00:00'):null;var _od=_ed&&_ed<new Date(new Date().toDateString());
+              recvCell='<div style="font-size:11px;font-weight:700;color:'+(_od?'#dc2626':'#7c3aed')+';margin-bottom:4px;">'+(_ed?'Expected: '+_ed.toLocaleDateString('en-IN')+(_od?' (overdue)':''):'Date not set')+'</div>'
+                +(t._hold.note?'<div style="font-size:11px;color:#475569;max-width:170px;white-space:normal;margin-bottom:4px;">'+escHtml(t._hold.note)+'</div>':'')+recvCell
+                +' <button class="btn btn-outline btn-sm" style="padding:2px 8px;font-size:10px;" onclick="pcHold(\''+t.id+'\',false)">↩ Back to Pending</button>';
+            }else if(!t._isFt){
+              recvCell+=' <button class="btn btn-outline btn-sm" style="border-color:#7c3aed;color:#7c3aed;" onclick="pcHold(\''+t.id+'\',true)">⏳ Later</button>';
+            }
           }else{
             recvCell='<span style="color:#d97706;font-weight:700;font-size:12px;">☐ Pending</span>';
           }
@@ -13901,6 +13924,34 @@ async function _pcAddToCashBook(ticketId){
     if(err)err.textContent='Could not add to Cash Book: '+(e.message||e);
     if(btn)btn.disabled=false;
   }
+}
+async function pcHold(ticketId,on){
+  if(!_pcCanManage())return;
+  const t=(window._pcTickets||[]).find(function(x){return x.id===ticketId;});if(!t||t._isFt)return;
+  var date='',note='';
+  if(on){
+    var d=await new Promise(function(res){
+      var ex=document.getElementById('modal-pc-hold');if(ex)ex.remove();
+      var ov=document.createElement('div');ov.id='modal-pc-hold';ov.className='modal-overlay';
+      ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:400px;"><div class="modal-header"><h2>⏳ Payment Expected Later</h2><button class="close-btn" id="pch-x">✕</button></div><div class="modal-body" style="padding:14px;">'
+       +'<div style="font-size:12.5px;background:var(--bg);border-radius:8px;padding:8px;margin-bottom:10px;"><b>'+escHtml(ticketId)+'</b> — '+escHtml(t.cname||'')+' — ₹'+_pcAmount(t).toFixed(0)+'<br><span style="color:#64748b;">This payment will arrive after some days (company bill / credit). It moves to the separate "Expected Later" list.</span></div>'
+       +'<label style="font-size:12px;font-weight:700;">Expected date (optional)</label><input type="date" id="pch-date" style="width:100%;border:1px solid var(--border);border-radius:8px;padding:8px;margin:4px 0 10px;">'
+       +'<label style="font-size:12px;font-weight:700;">Note (company / bill no, optional)</label><input id="pch-note" placeholder="e.g. Company name, bill no." style="width:100%;border:1px solid var(--border);border-radius:8px;padding:8px;margin-top:4px;">'
+       +'</div><div class="modal-footer"><button class="btn btn-outline" id="pch-c">Cancel</button><button class="btn btn-primary" id="pch-ok">Save</button></div></div>';
+      document.body.appendChild(ov);
+      document.getElementById('pch-x').onclick=document.getElementById('pch-c').onclick=function(){ov.remove();res(null);};
+      document.getElementById('pch-ok').onclick=function(){var r={date:document.getElementById('pch-date').value,note:document.getElementById('pch-note').value.trim()};ov.remove();res(r);};
+    });
+    if(!d)return;date=d.date;note=d.note;
+  }
+  try{
+    const fresh=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(ticketId)+'&select=id,timeline'))[0];
+    const tl=(fresh&&fresh.timeline||[]).concat([on
+      ?{action:'Payment Expected Later',by:currentUser.name,at:new Date().toISOString(),expected_date:date,note:note}
+      :{action:'Payment Hold Removed',by:currentUser.name,at:new Date().toISOString()}]);
+    await sb('tickets','PATCH',{timeline:tl},'?id=eq.'+encodeURIComponent(ticketId));
+    renderPaymentCollection(on?'pending':'later');
+  }catch(e){alert('Error: '+e.message);}
 }
 async function pcToggleReceived(ticketId,received){
   if(!_pcCanManage())return;
