@@ -18393,15 +18393,24 @@ async function invOpen(id,origin){
   if(isW&&!inv.items.length){ if(origin==='pc')_pcOpenInvoiceOld(id);else _openInvoiceModalOld(id);return; }
   var prev=_invLastDone(t.timeline);
   var key=(prev&&prev.key)||('k'+Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4));
-  if(prev&&prev.inv){inv.date=prev.inv.date||inv.date;inv.buyer.gstin=prev.inv.buyer&&prev.inv.buyer.gstin||'';}
+  if(prev&&prev.inv&&prev.inv.buyer){inv.date=prev.inv.date||inv.date;inv.buyer=Object.assign({},inv.buyer,prev.inv.buyer);}
   inv.no=t.invoice_no||'';
   window._invM={t:t,inv:inv,key:key,origin:origin||'tk',tally:(prev&&prev.inv&&prev.inv.tally)||'',adj:0};
   invRenderModal();
 }
+function _invTitle(x){return String(x).replace(/\b\w/g,function(c){return c.toUpperCase();});}
+function _invStateOpts(cur){
+  var c=String(cur||'Gujarat').toLowerCase();if(!_INV_STATES[c])c='gujarat';
+  return Object.keys(_INV_STATES).sort().map(function(k){return '<option value="'+_invTitle(k)+'"'+(k===c?' selected':'')+'>'+_invTitle(k)+' ('+_INV_STATES[k]+')</option>';}).join('');
+}
+function invGstinInput(el){
+  el.value=el.value.toUpperCase();
+  if(el.value.length>=2){var code=el.value.slice(0,2);var st=Object.keys(_INV_STATES).find(function(k){return _INV_STATES[k]===code;});var sel=document.getElementById('ic-bstate');if(st&&sel)sel.value=_invTitle(st);}
+}
 function invRenderModal(){
   var M=window._invM;if(!M)return;var inv=M.inv,T=invTotals(inv);
   var ex=document.getElementById('inv-confirm-modal');var keep={};
-  if(ex){['ic-no','ic-date','ic-gstin','ic-tally'].forEach(function(i){var el=document.getElementById(i);if(el)keep[i]=el.value;});ex.remove();}
+  if(ex){['ic-no','ic-date','ic-gstin','ic-tally','ic-bname','ic-baddr','ic-bstate'].forEach(function(i){var el=document.getElementById(i);if(el)keep[i]=el.value;});ex.remove();}
   var lines=T.rows.map(function(r){
     return '<tr><td style="padding:4px 6px;">'+escHtml(r.it.d)+(r.it.defHsn?' <span style="font-size:9px;color:#b45309;background:#fef3c7;border-radius:4px;padding:1px 4px;">default HSN</span>':'')+'</td><td style="padding:4px 6px;text-align:center;">'+escHtml(r.it.hsn)+'</td><td style="padding:4px 6px;text-align:center;">'+(r.it.qty||1)+'</td><td style="padding:4px 6px;text-align:right;">₹'+_invInr(r.L)+'</td></tr>';
   }).join('')||'<tr><td colspan="4" style="padding:10px;text-align:center;color:#dc2626;">No chargeable items on this call.</td></tr>';
@@ -18413,7 +18422,12 @@ function invRenderModal(){
    +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">'
    +'<div><label style="font-size:12px;font-weight:600;">Tally Invoice No. <span style="color:#ef4444">*</span></label><input id="ic-no" type="text" value="'+escHtml(keep['ic-no']!=null?keep['ic-no']:(inv.no||''))+'" placeholder="As in Tally" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:14px;box-sizing:border-box;" oninput="invRecheck()"></div>'
    +'<div><label style="font-size:12px;font-weight:600;">Invoice Date <span style="color:#ef4444">*</span></label><input id="ic-date" type="date" value="'+escHtml(keep['ic-date']||inv.date)+'" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:14px;box-sizing:border-box;"></div></div>'
-   +'<div style="margin-bottom:10px;"><label style="font-size:12px;font-weight:600;">Customer GSTIN (optional — only if business customer)</label><input id="ic-gstin" type="text" maxlength="15" value="'+escHtml(keep['ic-gstin']!=null?keep['ic-gstin']:(inv.buyer.gstin||''))+'" placeholder="e.g. 24AAAFK8390F1ZD" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;box-sizing:border-box;text-transform:uppercase;"></div>'
+   +'<div style="border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:10px;">'
+   +'<div style="font-size:12px;font-weight:700;margin-bottom:6px;">Bill To <span style="font-weight:400;color:#64748b;">— for a GST bill, enter name &amp; address exactly as per the customer\'s GST registration</span></div>'
+   +'<input id="ic-bname" type="text" value="'+escHtml(keep['ic-bname']!=null?keep['ic-bname']:(inv.buyer.name||''))+'" placeholder="Customer / Company name" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;box-sizing:border-box;margin-bottom:6px;">'
+   +'<textarea id="ic-baddr" rows="2" placeholder="Address" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;box-sizing:border-box;margin-bottom:6px;resize:vertical;">'+escHtml(keep['ic-baddr']!=null?keep['ic-baddr']:(inv.buyer.addr||''))+'</textarea>'
+   +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;"><div><label style="font-size:11px;font-weight:600;">GSTIN (optional)</label><input id="ic-gstin" type="text" maxlength="15" value="'+escHtml(keep['ic-gstin']!=null?keep['ic-gstin']:(inv.buyer.gstin||''))+'" placeholder="24AAAFK8390F1ZD" oninput="invGstinInput(this)" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;box-sizing:border-box;text-transform:uppercase;"></div>'
+   +'<div><label style="font-size:11px;font-weight:600;">State (decides CGST+SGST / IGST)</label><select id="ic-bstate" style="width:100%;padding:8px 6px;border:1.5px solid var(--border);border-radius:8px;font-size:13px;box-sizing:border-box;">'+_invStateOpts(keep['ic-bstate']||inv.buyer.state)+'</select></div></div></div>'
    +'<div style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:8px;margin-bottom:10px;"><div style="font-weight:700;font-size:12px;margin:2px 6px 6px;">CRM details (check against Tally)</div>'
    +'<table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr style="color:#64748b;font-size:10px;text-transform:uppercase;"><th style="text-align:left;padding:3px 6px;">Item</th><th style="padding:3px 6px;">HSN/SAC</th><th style="padding:3px 6px;">Qty</th><th style="text-align:right;padding:3px 6px;">Amount (incl. GST)</th></tr></thead><tbody>'+lines+'</tbody></table>'
    +'<div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);margin:6px 6px 0;padding-top:6px;font-size:12px;"><span>Taxable value</span><b>₹'+_invInr(T.taxable)+'</b></div>'
@@ -18438,7 +18452,7 @@ function invRecheck(){
     if(match)st.innerHTML='<span style="color:#15803d;">✅ Amount matches CRM (₹'+_invInr(T.grand)+')</span>';
     else st.innerHTML='<span style="color:#dc2626;">❌ Tally ₹'+_invInr(tally)+' vs CRM ₹'+_invInr(T.grand)+' — difference ₹'+_invInr(Math.abs(diff))+(diff>0?' (Tally higher)':' (Tally lower)')+'</span> <button class="btn btn-outline btn-sm" style="font-size:11px;padding:2px 8px;margin-left:6px;" onclick="invAdjust('+diff+')">Adjust service charge to match Tally</button>';
   }
-  if(btn)btn.disabled=!(no&&match&&ok&&T.rows.length);
+  if(btn){btn.disabled=false;btn.style.opacity=(no&&match&&ok&&T.rows.length)?'1':'.55';}
 }
 function invAdjust(diff){
   var M=window._invM;if(!M)return;var inv=M.inv;
@@ -18454,11 +18468,16 @@ async function invConfirmSave(){
   var M=window._invM;if(!M)return;var inv=M.inv,T=invTotals(inv);
   var no=(document.getElementById('ic-no').value||'').trim(),date=document.getElementById('ic-date').value,gs=(document.getElementById('ic-gstin').value||'').trim().toUpperCase();
   var tally=parseFloat(document.getElementById('ic-tally').value);
-  if(!no||!date){alert('Invoice number and date are required.');return;}
-  if(gs&&gs.length!==15){alert('GSTIN must be 15 characters (or leave it blank).');return;}
-  if(Math.abs(tally-T.grand)>=0.5){alert('Tally amount does not match the CRM total.');return;}
+  var bname=(document.getElementById('ic-bname').value||'').trim(),baddr=(document.getElementById('ic-baddr').value||'').trim(),bstate=document.getElementById('ic-bstate').value;
+  if(!no){alert('⚠️ Please enter the Tally Invoice No.');document.getElementById('ic-no').focus();return;}
+  if(!date){alert('⚠️ Please select the Invoice Date.');return;}
+  if(!bname){alert('⚠️ Bill-to name is required.');document.getElementById('ic-bname').focus();return;}
+  if(gs&&gs.length!==15){alert('⚠️ GSTIN must be 15 characters (or leave it blank).');document.getElementById('ic-gstin').focus();return;}
+  if(isNaN(tally)){alert('⚠️ Please enter the TOTAL AMOUNT as per the Tally invoice, so it can be compared with the CRM.');document.getElementById('ic-tally').focus();return;}
+  if(Math.abs(tally-T.grand)>=0.5){alert('⚠️ Tally amount (₹'+_invInr(tally)+') does not match the CRM total (₹'+_invInr(T.grand)+'). Correct the amount, or use "Adjust service charge to match Tally".');return;}
+  if(!document.getElementById('ic-ok').checked){alert('⚠️ Please tick "I have checked the customer, items and amount against the Tally invoice".');return;}
   var btn=document.getElementById('ic-save');if(btn){btn.disabled=true;btn.textContent='Saving…';}
-  inv.no=no;inv.date=date;inv.buyer.gstin=gs;inv.tally=tally;inv.at=new Date().toISOString();inv.by=currentUser.name||'';
+  inv.no=no;inv.date=date;inv.buyer.gstin=gs;inv.buyer.name=bname;inv.buyer.addr=baddr;inv.buyer.state=bstate;inv.buyer.code=_INV_STATES[bstate.toLowerCase()]||'';inv.tally=tally;inv.at=new Date().toISOString();inv.by=currentUser.name||'';
   try{
     var tl=await _freshTimeline(M.t.id,M.t);
     tl=tl.concat([{action:'Invoice Done',by:currentUser.name||'',at:inv.at,note:'Invoice No: '+no+' | Tally amount ₹'+_invInr(tally)+(M.adj?' | service charge adjusted by ₹'+_invInr(M.adj):''),key:M.key,inv:inv}]);
@@ -20813,16 +20832,19 @@ function qlEnsureBtn(){
 }
 setInterval(qlEnsureBtn,2000);
 function qlOpen(){
-  var ex=document.getElementById('ql-ov');if(ex){ex.style.display='flex';var i=document.getElementById('ql-q');if(i)i.focus();return;}
+  var ex=document.getElementById('ql-ov');if(ex){ex.style.display='flex';var i=document.getElementById('ql-q');if(i&&!('ontouchstart' in window)){i.focus();}return;}
   var ov=document.createElement('div');ov.id='ql-ov';
-  ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:100001;display:flex;align-items:flex-start;justify-content:center;padding:4vh 10px;';
+  ov.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,.45);z-index:100001;display:flex;align-items:flex-start;justify-content:center;padding:8px;box-sizing:border-box;';
+  var _vv=window.visualViewport;
+  var _fit=function(){if(!_vv)return;ov.style.top=_vv.offsetTop+'px';ov.style.left=_vv.offsetLeft+'px';ov.style.height=_vv.height+'px';ov.style.width=_vv.width+'px';};
+  if(_vv){_vv.addEventListener('resize',_fit);_vv.addEventListener('scroll',_fit);_fit();}
   ov.onclick=function(){ov.style.display='none';};
-  ov.innerHTML='<div onclick="event.stopPropagation()" style="background:#fff;border-radius:14px;width:720px;max-width:96vw;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.35);">'
+  ov.innerHTML='<div onclick="event.stopPropagation()" style="background:#fff;border-radius:14px;width:720px;max-width:100%;max-height:100%;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.35);">'
    +'<div style="display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid #e2e8f0;"><b style="font-size:15px;">🔍 Quick Customer / Call Lookup</b><span style="flex:1"></span><button onclick="document.getElementById(\'ql-ov\').style.display=\'none\'" style="border:none;background:none;font-size:18px;cursor:pointer;">✕</button></div>'
-   +'<div style="padding:12px 14px;"><input id="ql-q" oninput="qlSearch(this.value)" placeholder="Mobile / Name / Serial / Ticket ID / SE Call ID..." autocomplete="off" style="width:100%;border:1.5px solid #93c5fd;border-radius:10px;padding:10px 12px;font-size:14px;"><div style="font-size:11px;color:#64748b;margin-top:4px;">Your current work stays open behind this window — close it and carry on.</div></div>'
+   +'<div style="padding:12px 14px;"><input id="ql-q" name="qlx'+Date.now()+'" type="search" inputmode="search" enterkeyhint="search" oninput="qlSearch(this.value)" placeholder="Search calls &amp; customers…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" style="width:100%;box-sizing:border-box;border:1.5px solid #93c5fd;border-radius:10px;padding:10px 12px;font-size:16px;"><div style="font-size:11px;color:#64748b;margin-top:4px;">Your current work stays open behind this window — close it and carry on.</div></div>'
    +'<div id="ql-res" style="padding:0 14px 14px;overflow:auto;"></div></div>';
   document.body.appendChild(ov);
-  document.getElementById('ql-q').focus();
+  if(!('ontouchstart' in window)){document.getElementById('ql-q').focus();}
 }
 function qlSearch(q){
   clearTimeout(_qlT);
