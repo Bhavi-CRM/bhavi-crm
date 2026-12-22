@@ -684,6 +684,7 @@ tr:hover td{background:#f8fafc;}
         <div class="form-group"><label>MRP / Selling Price ₹</label><input type="number" id="inv-price" value="0" min="0" placeholder="Price charged to customer"></div>
       </div>
       <div class="form-grid" style="margin-bottom:10px;">
+        <div class="form-group"><label>HSN Code</label><input type="text" id="inv-hsn" maxlength="8" inputmode="numeric" placeholder="e.g. 84439959"></div>
         <div class="form-group"><label>GST % on this Part</label>
           <select id="inv-gst" onchange="invUpdateDtpPreview()" style="border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13px;width:100%;outline:none;">
             <option value="0">0% (Exempt)</option>
@@ -10890,11 +10891,12 @@ function renderInvStockTab(){
         <col style="width:80px;">
         <col style="width:80px;">
         <col style="width:52px;">
+        <col style="width:84px;">
         <col style="width:90px;">
         <col style="width:110px;">
       </colgroup>
       <thead><tr><th><input type="checkbox" id="inv-select-all" onchange="toggleAllInv(this)"></th>
-      <th>Code</th><th>Name</th><th>Brand</th><th>Model</th><th>Stock</th><th>Min</th><th>DTP ₹</th><th>MRP ₹</th><th>GST%</th><th>Stock Value</th><th>Actions</th></tr></thead>
+      <th>Code</th><th>Name</th><th>Brand</th><th>Model</th><th>Stock</th><th>Min</th><th>DTP ₹</th><th>MRP ₹</th><th>GST%</th><th>HSN</th><th>Stock Value</th><th>Actions</th></tr></thead>
       <tbody id="inv-tbody">${renderInvRows(allInventory)}</tbody>
     </table></div>
   </div>`;
@@ -11527,6 +11529,7 @@ async function openPurchaseEntry(){
               <th style="padding:8px 10px;text-align:center;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;border-bottom:2px solid #e2e8f0;width:70px;">QTY</th>
               <th style="padding:8px 10px;text-align:right;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;border-bottom:2px solid #e2e8f0;width:95px;">DTP ₹</th>
               <th style="padding:8px 10px;text-align:center;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;border-bottom:2px solid #e2e8f0;width:65px;">GST%</th>
+              <th style="padding:8px 10px;text-align:center;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;border-bottom:2px solid #e2e8f0;width:100px;">HSN</th>
               <th style="padding:8px 10px;text-align:right;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;border-bottom:2px solid #e2e8f0;width:95px;">MRP ₹</th>
               <th style="padding:8px 10px;text-align:right;font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;border-bottom:2px solid #e2e8f0;width:95px;">Net Total</th>
               <th style="width:28px;border-bottom:2px solid #e2e8f0;"></th>
@@ -11586,6 +11589,10 @@ function purAddRow(){
         oninput="purUpdateTotals()">
     </td>
     <td style="padding:5px 6px;">
+      <input type="text" class="pur-hsn" value="" maxlength="8" inputmode="numeric" placeholder="HSN" data-row="${idx}"
+        style="width:100%;border:1.5px solid #e2e8f0;border-radius:6px;padding:6px 8px;font-size:12px;outline:none;text-align:center;">
+    </td>
+    <td style="padding:5px 6px;">
       <input type="number" class="pur-mrp" value="" min="0" placeholder="0" data-row="${idx}"
         style="width:100%;border:1.5px solid #e2e8f0;border-radius:6px;padding:6px 8px;font-size:12px;outline:none;text-align:right;"
         oninput="purUpdateTotals()">
@@ -11608,6 +11615,7 @@ function purCodeInput(inp){
     tr.querySelector('.pur-dtp').value=inv.purchase_price||inv.unit_price||0;
     tr.querySelector('.pur-gst').value=inv.gst_pct!=null?inv.gst_pct:18;
     tr.querySelector('.pur-mrp').value=inv.unit_price||0;
+    var _hE=tr.querySelector('.pur-hsn');if(_hE){_hE.value=inv.hsn_code||'';_hE.style.borderColor=inv.hsn_code?'#e2e8f0':'#fca5a5';}
     delete tr.dataset.newItemCode;
   }
   purUpdateTotals();
@@ -11634,6 +11642,7 @@ function openPurNewItemPopup(tr,code){
   var prefDtp=tr.querySelector('.pur-dtp')?.value||'';
   var prefGst=tr.querySelector('.pur-gst')?.value||'18';
   var prefMrp=tr.querySelector('.pur-mrp')?.value||'';
+  var prefHsn=tr.querySelector('.pur-hsn')?.value||'';
   var brandOpts='<option value="">Select Brand</option>'+((typeof allBrands!=='undefined'&&allBrands)?allBrands:[]).map(function(b){return '<option value="'+b.id+'">'+escHtml(b.name)+'</option>';}).join('');
   window._purNewItemRow=tr;
   window._purNewItemCode=code;
@@ -11656,6 +11665,7 @@ function openPurNewItemPopup(tr,code){
     +'<div class="form-group"><label>MRP / Selling Price ₹</label><input type="number" id="pni-mrp" value="'+escHtml(prefMrp)+'" min="0"></div>'
     +'<div class="form-group"><label>Min Stock</label><input type="number" id="pni-min" value="2" min="0"></div>'
     +'</div>'
+    +'<div class="form-group" style="margin-bottom:10px;"><label>HSN Code</label><input type="text" id="pni-hsn" value="'+escHtml(prefHsn)+'" maxlength="8" inputmode="numeric" placeholder="e.g. 84439959"></div>'
     +'<div class="form-group" style="margin-bottom:6px;"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:600;"><input type="checkbox" id="pni-consumable" style="width:16px;height:16px;"> Consumable item</label></div>'
     +'</div>'
     +'<div class="modal-footer">'
@@ -11684,6 +11694,7 @@ function savePurNewItemPopup(){
   var dtpEl=tr.querySelector('.pur-dtp');if(dtpEl)dtpEl.value=dtp;
   var gstEl=tr.querySelector('.pur-gst');if(gstEl)gstEl.value=gst;
   var mrpEl=tr.querySelector('.pur-mrp');if(mrpEl)mrpEl.value=mrp;
+  var hsnEl=tr.querySelector('.pur-hsn');if(hsnEl)hsnEl.value=(document.getElementById('pni-hsn').value||'').replace(/\D/g,'');
   // Stash the extra new-item fields on the row — read back when the invoice
   // is saved so the inventory record is created with full detail, not just
   // the columns visible in the purchase table.
@@ -11742,8 +11753,9 @@ async function savePurchaseInvoice(){
     var dtp=parseFloat(tr.querySelector('.pur-dtp')?.value)||0;
     var gst=parseFloat(tr.querySelector('.pur-gst')?.value);if(isNaN(gst))gst=18;
     var mrp=parseFloat(tr.querySelector('.pur-mrp')?.value)||0;
+    var hsn=(tr.querySelector('.pur-hsn')?.value||'').replace(/\D/g,'');
     var extra=(tr.dataset.newItemCode&&tr.dataset.newItemCode===code)?{category:tr.dataset.newCat||'',brand_id:tr.dataset.newBrand||'',min_stock:tr.dataset.newMinStock?parseInt(tr.dataset.newMinStock):null,is_consumable:tr.dataset.newConsumable==='1'}:null;
-    if(code&&qty>0) rows.push({code,name,qty,dtp,gst,mrp,extra});
+    if(code&&qty>0) rows.push({code,name,qty,dtp,gst,mrp,hsn,extra});
   });
   if(!rows.length){alert('Please enter at least one part with a part code and quantity.');return;}
   try{
@@ -11766,7 +11778,10 @@ async function savePurchaseInvoice(){
         if(r.dtp>0) patch.purchase_price=r.dtp;
         if(r.mrp>0) patch.unit_price=r.mrp;
         if(r.gst>=0) patch.gst_pct=r.gst;
+        var _hsnOk=allInventory.some(function(x){return 'hsn_code' in x;});
+        if(_hsnOk&&r.hsn&&r.hsn.length>=4&&r.hsn!==(inv.hsn_code||'')) patch.hsn_code=r.hsn;
         await sb('inventory','PATCH',patch,'?id=eq.'+inv.id);
+        if(patch.hsn_code) inv.hsn_code=patch.hsn_code;
         inv.qty_in_stock=newQty;
         if(r.dtp>0) inv.purchase_price=r.dtp;
         if(r.mrp>0) inv.unit_price=r.mrp;
@@ -11778,6 +11793,7 @@ async function savePurchaseInvoice(){
         var newInvItem={part_code:r.code,item_name:r.name||r.code,qty_in_stock:r.qty,
           purchase_price:r.dtp||0,unit_price:r.mrp||0,gst_pct:r.gst||18,
           updated_at:new Date().toISOString()};
+        if(r.hsn&&r.hsn.length>=4) newInvItem.hsn_code=r.hsn;
         if(r.extra){
           if(r.extra.category) newInvItem.category=r.extra.category;
           if(r.extra.brand_id) newInvItem.brand_id=r.extra.brand_id;
@@ -12244,14 +12260,18 @@ async function auditPendingRepairClaims(){
     renderEngParts('overview');
   }catch(e){alert('Error: '+e.message);}
 }
-function renderInvRows(items){return items.map(i=>{const st=i.qty_in_stock<=0?'color:var(--danger);font-weight:700;':i.qty_in_stock<=i.min_stock?'color:var(--warning);font-weight:700;':'color:var(--success);font-weight:700;';const bn=allBrands.find(b=>b.id===i.brand_id)?.name||'-';const gp=i.gst_pct!=null?i.gst_pct+'%':'18%';const wQty=i.warranty_qty||0;const purQty=Math.max(0,(i.qty_in_stock||0)-wQty);const stockCell=wQty>0?`<span style="${st}">${i.qty_in_stock}</span><br><span style="font-size:10px;color:#64748b;">🛒 ${purQty} + 🏭 ${wQty}</span>`:`<span style="${st}">${i.qty_in_stock}</span>`;const dtp=i.purchase_price||0;const mrp=i.unit_price||0;const stockVal=(i.qty_in_stock||0)*dtp*(1+((i.gst_pct||0)/100));const cat=i.category||'';const catShort=cat.length>28?cat.slice(0,26)+'…':cat;const catCell=cat.length>28?`<span style="cursor:pointer;color:#6b7280;font-size:12px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(cat)}" onclick="this.style.whiteSpace=this.style.whiteSpace==='normal'?'nowrap':'normal';this.textContent=this.style.whiteSpace==='normal'?'${escHtml(cat).replace(/'/g,"\\'")}':'${escHtml(catShort).replace(/'/g,"\\'")}'">${catShort}</span>`:`<span style="color:#6b7280;font-size:12px;">${cat||'-'}</span>`;return `<tr id="inv-row-${i.id}"><td><input type="checkbox" class="inv-checkbox" value="${i.id}" onchange="updateInvSelection()"></td><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b style="color:var(--primary);">${i.part_code||'-'}</b></td><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><span style="cursor:pointer;color:var(--primary);font-weight:600;" onclick="openPartHistory('${i.part_code||''}','${escQ(i.item_name)}','${i.id}')" title="${escHtml(i.item_name)}">${i.item_name}</span>${i.is_consumable?' <span style="font-size:9px;font-weight:700;color:#b45309;background:#fef3c7;padding:1px 5px;border-radius:4px;">CONSUMABLE</span>':''}</td><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;">${bn}</td><td style="overflow:hidden;">${catCell}</td><td>${stockCell}</td><td>${i.min_stock}</td><td style="color:#0369a1;font-weight:600;">${dtp>0?'₹'+dtp:'-'}</td><td style="color:#065f46;font-weight:600;">₹${mrp}</td><td style="font-weight:600;color:#7c3aed;">${gp}</td><td style="font-weight:600;">₹${dtp>0?stockVal.toFixed(0):((i.qty_in_stock||0)*mrp).toFixed(0)}</td><td style="white-space:nowrap;"><button class="btn-icon" onclick="openStockAdjust('${i.id}')">📦</button><button class="btn-icon" onclick="openPartHistory('${i.part_code||''}','${escQ(i.item_name)}','${i.id}')" title="IN/OUT History">📋</button><button class="btn-icon" onclick="editInv('${i.id}')">✏️</button><button class="btn-icon" onclick="deleteInv('${i.id}')" style="color:var(--danger);">🗑️</button></td></tr>`;}  ).join('')||'<tr><td colspan="12" style="text-align:center;padding:30px;color:var(--text-muted);">No parts</td></tr>';}
+function renderInvRows(items){return items.map(i=>{const st=i.qty_in_stock<=0?'color:var(--danger);font-weight:700;':i.qty_in_stock<=i.min_stock?'color:var(--warning);font-weight:700;':'color:var(--success);font-weight:700;';const bn=allBrands.find(b=>b.id===i.brand_id)?.name||'-';const gp=i.gst_pct!=null?i.gst_pct+'%':'18%';const wQty=i.warranty_qty||0;const purQty=Math.max(0,(i.qty_in_stock||0)-wQty);const stockCell=wQty>0?`<span style="${st}">${i.qty_in_stock}</span><br><span style="font-size:10px;color:#64748b;">🛒 ${purQty} + 🏭 ${wQty}</span>`:`<span style="${st}">${i.qty_in_stock}</span>`;const dtp=i.purchase_price||0;const mrp=i.unit_price||0;const stockVal=(i.qty_in_stock||0)*dtp*(1+((i.gst_pct||0)/100));const cat=i.category||'';const catShort=cat.length>28?cat.slice(0,26)+'…':cat;const catCell=cat.length>28?`<span style="cursor:pointer;color:#6b7280;font-size:12px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(cat)}" onclick="this.style.whiteSpace=this.style.whiteSpace==='normal'?'nowrap':'normal';this.textContent=this.style.whiteSpace==='normal'?'${escHtml(cat).replace(/'/g,"\\'")}':'${escHtml(catShort).replace(/'/g,"\\'")}'">${catShort}</span>`:`<span style="color:#6b7280;font-size:12px;">${cat||'-'}</span>`;return `<tr id="inv-row-${i.id}"><td><input type="checkbox" class="inv-checkbox" value="${i.id}" onchange="updateInvSelection()"></td><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b style="color:var(--primary);">${i.part_code||'-'}</b></td><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><span style="cursor:pointer;color:var(--primary);font-weight:600;" onclick="openPartHistory('${i.part_code||''}','${escQ(i.item_name)}','${i.id}')" title="${escHtml(i.item_name)}">${i.item_name}</span>${i.is_consumable?' <span style="font-size:9px;font-weight:700;color:#b45309;background:#fef3c7;padding:1px 5px;border-radius:4px;">CONSUMABLE</span>':''}</td><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;">${bn}</td><td style="overflow:hidden;">${catCell}</td><td>${stockCell}</td><td>${i.min_stock}</td><td style="color:#0369a1;font-weight:600;">${dtp>0?'₹'+dtp:'-'}</td><td style="color:#065f46;font-weight:600;">₹${mrp}</td><td style="font-weight:600;color:#7c3aed;">${gp}</td><td style="font-size:12px;color:${i.hsn_code?'#374151':'#dc2626'};">${i.hsn_code||'—'}</td><td style="font-weight:600;">₹${dtp>0?stockVal.toFixed(0):((i.qty_in_stock||0)*mrp).toFixed(0)}</td><td style="white-space:nowrap;"><button class="btn-icon" onclick="openStockAdjust('${i.id}')">📦</button><button class="btn-icon" onclick="openPartHistory('${i.part_code||''}','${escQ(i.item_name)}','${i.id}')" title="IN/OUT History">📋</button><button class="btn-icon" onclick="editInv('${i.id}')">✏️</button><button class="btn-icon" onclick="deleteInv('${i.id}')" style="color:var(--danger);">🗑️</button></td></tr>`;}  ).join('')||'<tr><td colspan="13" style="text-align:center;padding:30px;color:var(--text-muted);">No parts</td></tr>';}
 function filterInv(){const q=(document.getElementById('inv-search')?.value||'').toLowerCase();const sf=document.getElementById('inv-stock-f')?.value||'';filterInventoryBy(sf,q);}
-function filterInventoryBy(sf,q){const query=q||(document.getElementById('inv-search')?.value||'').toLowerCase();const f=allInventory.filter(i=>{const mQ=!query||[(i.part_code||''),i.item_name,(i.category||'')].some(v=>v.toLowerCase().includes(query));const mS=!sf||(sf==='low'&&i.qty_in_stock>0&&i.qty_in_stock<=i.min_stock)||(sf==='out'&&i.qty_in_stock<=0);return mQ&&mS;});const tb=document.getElementById('inv-tbody');if(tb)tb.innerHTML=renderInvRows(f);}
+function filterInventoryBy(sf,q){const query=q||(document.getElementById('inv-search')?.value||'').toLowerCase();const f=allInventory.filter(i=>{const mQ=!query||[(i.part_code||''),i.item_name,(i.category||''),(i.hsn_code||'')].some(v=>v.toLowerCase().includes(query));const mS=!sf||(sf==='low'&&i.qty_in_stock>0&&i.qty_in_stock<=i.min_stock)||(sf==='out'&&i.qty_in_stock<=0);return mQ&&mS;});const tb=document.getElementById('inv-tbody');if(tb)tb.innerHTML=renderInvRows(f);}
 function invUpdateDtpPreview(){const dtp=parseFloat(document.getElementById('inv-purchase-price')?.value)||0;const gst=parseFloat(document.getElementById('inv-gst')?.value)||0;const total=dtp*(1+gst/100);const el=document.getElementById('inv-dtp-preview');if(el)el.textContent=dtp>0?'₹'+dtp.toFixed(0)+' + '+gst+'% = ₹'+total.toFixed(0):'—';}
-function openAddInv(){editingInvId=null;document.getElementById('inv-modal-title').textContent='Add Part';['inv-code','inv-name','inv-model-no'].forEach(id=>document.getElementById(id).value='');document.getElementById('inv-qty').value='0';document.getElementById('inv-min').value='2';document.getElementById('inv-purchase-price').value='0';document.getElementById('inv-price').value='0';document.getElementById('inv-gst').value='18';var consEl=document.getElementById('inv-consumable');if(consEl)consEl.checked=false;document.getElementById('inv-brand').innerHTML='<option value="">All Brands</option>'+allBrands.map(b=>`<option value="${b.id}">${b.name}</option>`).join('');invUpdateDtpPreview();openModal('modal-inventory');}
-function editInv(id){const inv=allInventory.find(i=>i.id===id);if(!inv)return;openAddInv();editingInvId=id;document.getElementById('inv-modal-title').textContent='Edit Part';document.getElementById('inv-code').value=inv.part_code||'';document.getElementById('inv-name').value=inv.item_name||'';document.getElementById('inv-model-no').value=inv.category||'';document.getElementById('inv-qty').value=inv.qty_in_stock||0;document.getElementById('inv-min').value=inv.min_stock||2;document.getElementById('inv-purchase-price').value=inv.purchase_price||0;document.getElementById('inv-price').value=inv.unit_price||0;document.getElementById('inv-gst').value=inv.gst_pct!=null?inv.gst_pct:18;var consEl2=document.getElementById('inv-consumable');if(consEl2)consEl2.checked=!!inv.is_consumable;if(inv.brand_id)document.getElementById('inv-brand').value=inv.brand_id;invUpdateDtpPreview();}
-async function saveInventory(){const data={part_code:document.getElementById('inv-code').value.trim()||null,item_name:document.getElementById('inv-name').value.trim(),brand_id:document.getElementById('inv-brand').value||null,category:document.getElementById('inv-model-no').value.trim(),qty_in_stock:parseInt(document.getElementById('inv-qty').value)||0,min_stock:parseInt(document.getElementById('inv-min').value)||2,purchase_price:parseFloat(document.getElementById('inv-purchase-price').value)||0,unit_price:parseFloat(document.getElementById('inv-price').value)||0,gst_pct:parseFloat(document.getElementById('inv-gst').value)||0,is_consumable:document.getElementById('inv-consumable')?.checked||false,updated_at:new Date().toISOString()};if(!data.item_name){alert('Enter part name');return;}try{if(editingInvId)await sb('inventory','PATCH',data,`?id=eq.${editingInvId}`);else await sb('inventory','POST',data);closeModal('modal-inventory');renderInventory();}catch(e){
+function openAddInv(){editingInvId=null;document.getElementById('inv-modal-title').textContent='Add Part';['inv-code','inv-name','inv-model-no'].forEach(id=>document.getElementById(id).value='');document.getElementById('inv-qty').value='0';document.getElementById('inv-min').value='2';document.getElementById('inv-purchase-price').value='0';document.getElementById('inv-price').value='0';document.getElementById('inv-gst').value='18';var hsnE0=document.getElementById('inv-hsn');if(hsnE0)hsnE0.value='';var consEl=document.getElementById('inv-consumable');if(consEl)consEl.checked=false;document.getElementById('inv-brand').innerHTML='<option value="">All Brands</option>'+allBrands.map(b=>`<option value="${b.id}">${b.name}</option>`).join('');invUpdateDtpPreview();openModal('modal-inventory');}
+function editInv(id){const inv=allInventory.find(i=>i.id===id);if(!inv)return;openAddInv();editingInvId=id;document.getElementById('inv-modal-title').textContent='Edit Part';document.getElementById('inv-code').value=inv.part_code||'';document.getElementById('inv-name').value=inv.item_name||'';document.getElementById('inv-model-no').value=inv.category||'';document.getElementById('inv-qty').value=inv.qty_in_stock||0;document.getElementById('inv-min').value=inv.min_stock||2;document.getElementById('inv-purchase-price').value=inv.purchase_price||0;document.getElementById('inv-price').value=inv.unit_price||0;document.getElementById('inv-gst').value=inv.gst_pct!=null?inv.gst_pct:18;var hsnE1=document.getElementById('inv-hsn');if(hsnE1)hsnE1.value=inv.hsn_code||'';var consEl2=document.getElementById('inv-consumable');if(consEl2)consEl2.checked=!!inv.is_consumable;if(inv.brand_id)document.getElementById('inv-brand').value=inv.brand_id;invUpdateDtpPreview();}
+async function saveInventory(){const data={part_code:document.getElementById('inv-code').value.trim()||null,item_name:document.getElementById('inv-name').value.trim(),brand_id:document.getElementById('inv-brand').value||null,category:document.getElementById('inv-model-no').value.trim(),qty_in_stock:parseInt(document.getElementById('inv-qty').value)||0,min_stock:parseInt(document.getElementById('inv-min').value)||2,purchase_price:parseFloat(document.getElementById('inv-purchase-price').value)||0,unit_price:parseFloat(document.getElementById('inv-price').value)||0,gst_pct:parseFloat(document.getElementById('inv-gst').value)||0,is_consumable:document.getElementById('inv-consumable')?.checked||false,updated_at:new Date().toISOString()};var _hv=(document.getElementById('inv-hsn')?.value||'').replace(/\D/g,'');if(_hv&&(_hv.length<4||_hv.length>8)){alert('HSN code should be 4 to 8 digits.');return;}if(_hv||(editingInvId&&(allInventory.find(function(x){return x.id===editingInvId;})||{}).hsn_code))data.hsn_code=_hv||null;if(!data.item_name){alert('Enter part name');return;}try{if(editingInvId)await sb('inventory','PATCH',data,`?id=eq.${editingInvId}`);else await sb('inventory','POST',data);closeModal('modal-inventory');renderInventory();}catch(e){
   // is_consumable column not added yet — save the rest, don't brick the form.
+  if(String(e.message||'').indexOf('hsn_code')!==-1){
+    delete data.hsn_code;
+    try{if(editingInvId)await sb('inventory','PATCH',data,`?id=eq.${editingInvId}`);else await sb('inventory','POST',data);closeModal('modal-inventory');alert('Saved, but HSN not stored — run the hsn_code SQL first.');renderInventory();return;}catch(e3){alert('Error: '+e3.message);return;}
+  }
   if(String(e.message||'').indexOf('is_consumable')!==-1){
     delete data.is_consumable;
     try{if(editingInvId)await sb('inventory','PATCH',data,`?id=eq.${editingInvId}`);else await sb('inventory','POST',data);closeModal('modal-inventory');renderInventory();return;}catch(e2){alert('Error: '+e2.message);return;}
