@@ -1254,6 +1254,7 @@ async function sb(t,m='GET',b=null,q=''){
   if(m==='GET'){h['Range-Unit']='items';h['Range']='0-9999';}
   const o={method:m,headers:h};if(b)o.body=JSON.stringify(b);
   if(m!=='GET'&&t==='tickets'){window._tkCache=null;window._claimCache=null;}
+  if(m!=='GET'&&t==='inventory'){window._invRowsCache={};}
   const r=await fetch(url,o);if(!r.ok){const e=await r.text();throw new Error(e);}
   const tx=await r.text();const first=tx?JSON.parse(tx):[];
   // Supabase silently caps every response at its max-rows (1000) no matter what Range we ask for,
@@ -6215,11 +6216,16 @@ async function renderMyCalls(){
   document.getElementById('page-content').innerHTML='<div class="loading">Loading...</div>';
   try{
     const engId=currentUser.eng_id||currentUser.user_id;
+    // Independent look-ups start together with the big tickets query instead of one after another.
+    const _todayEarly=new Date().toLocaleDateString('en-CA');
+    let _psEarly=null;try{_psEarly=JSON.parse(localStorage.getItem('punch_'+currentUser.user_id)||'null');}catch(e){}
+    const _punchP=(!_psEarly||!_psEarly.punched_in)?sb('punch_logs','GET',null,'?eng_id=eq.'+encodeURIComponent(engId)+'&punch_in_date=eq.'+_todayEarly+'&status=eq.active&limit=1').catch(function(){return null;}):null;
+    const _logsP=(_psEarly&&_psEarly.punched_in)?sb('work_logs','GET',null,'?eng_id=eq.'+encodeURIComponent(engId)+'&log_date=eq.'+_todayEarly+'&order=from_time.desc&limit=50').catch(function(){return null;}):null;
     const tickets=await sb('tickets','GET',null,`?assigned_to=eq.${engId}&select=id,assigned_name,created_at,cname,mobile,alt_mobile,model,serial,problem,status,priority,call_type,service_type,se_call_id,tat_date,address,area,city,state,pin,planned_date,sequence_no,remarks,updated_at&order=created_at.desc`);
     window._myCallsTickets=tickets;
     // only calls still open can show a 'previous location' button — looking up the serial history of an
     // engineer's ENTIRE call history (1000+ calls) made this page very slow to open
-    await mcBuildPrevLocMap(tickets.filter(function(t){return isTicketActive(t);}));
+    const _plP=mcBuildPrevLocMap(tickets.filter(function(t){return isTicketActive(t);})); // runs while the punch / work-log checks below load
     const todayStr=new Date().toLocaleDateString('en-CA');
     const todayRoute=tickets.filter(t=>t.planned_date===todayStr&&isTicketActive(t)).sort((a,b)=>(a.sequence_no||999)-(b.sequence_no||999));
     // Route-sequence badge (e.g. Y1, Y2 — engineer initial + seq no.) shown
@@ -6247,7 +6253,7 @@ async function renderMyCalls(){
     if(!ps||!ps.punched_in){
       try{
         const todayChk=new Date().toLocaleDateString('en-CA');
-        const sbChk=await sb('punch_logs','GET',null,'?eng_id=eq.'+encodeURIComponent(engId)+'&punch_in_date=eq.'+todayChk+'&status=eq.active&limit=1');
+        const sbChk=_punchP?await _punchP:await sb('punch_logs','GET',null,'?eng_id=eq.'+encodeURIComponent(engId)+'&punch_in_date=eq.'+todayChk+'&status=eq.active&limit=1');
         if(sbChk&&sbChk.length>0){
           const sbPs={punched_in:true,punch_in_time:sbChk[0].punch_in_time,punch_in_date:sbChk[0].punch_in_date,start_meter:sbChk[0].start_meter||''};
           localStorage.setItem('punch_'+currentUser.user_id,JSON.stringify(sbPs));
@@ -6268,7 +6274,7 @@ async function renderMyCalls(){
     let rtoHtml='';
     if(ps&&ps.punched_in){
       try{
-        const todayLogs=await sb('work_logs','GET',null,'?eng_id=eq.'+encodeURIComponent(engId)+'&log_date=eq.'+todayStr+'&order=from_time.desc&limit=50');
+        const todayLogs=(_logsP&&await _logsP)||await sb('work_logs','GET',null,'?eng_id=eq.'+encodeURIComponent(engId)+'&log_date=eq.'+todayStr+'&order=from_time.desc&limit=50');
         const rtoOpen=(todayLogs||[]).find(l=>l.to_time==='OPEN'&&(l.task_description||'').includes('Return to Office'));
         const rthOpen=(todayLogs||[]).find(l=>l.to_time==='OPEN'&&(l.task_description||'').includes('Return to Home'));
         if(rtoOpen){
@@ -6311,6 +6317,7 @@ async function renderMyCalls(){
     window._myFlagsOf=_flagsOf;
     const _actB=[['part','⏸️ Part pending'],['approval','⏳ Customer approval pending'],['notstarted','▶️ Assigned, not started (1+ day)']].map(([k,l])=>({k,l,n:_workT.filter(t=>_flagsOf(t).includes(k)).length}));
     window._myCallsChipSel=null;
+    await _plP;
     document.getElementById('page-content').innerHTML=`
       ${punchHtml}
       ${rtoHtml}
@@ -9839,9 +9846,16 @@ function _prExcl(){return '('+['Closed','Call Cancel','Customer Reject','Resolve
 // duplicate row). These helpers reason in terms of the CODE, aggregating
 // across every row that shares it, so a duplicate can never hide stock
 // from one check while another check sees it.
+// Short-lived per-code cache (15 s): the pending-parts re-check asks for the same part code again and
+// again (once per ticket / per engineer). Any write to inventory through sb() clears it.
+window._invRowsCache={};
 async function getInvRowsByCode(code){
   if(!code)return[];
-  return await sb('inventory','GET',null,`?part_code=eq.${encodeURIComponent(code)}`).catch(()=>[]);
+  const c=window._invRowsCache[code];
+  if(c&&Date.now()-c.at<15000)return c.p;
+  const p=sb('inventory','GET',null,`?part_code=eq.${encodeURIComponent(code)}`).catch(()=>[]);
+  window._invRowsCache[code]={p:p,at:Date.now()};
+  return p;
 }
 async function getCompanyQtyByCode(code){
   const rows=await getInvRowsByCode(code);
