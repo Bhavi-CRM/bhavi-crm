@@ -20847,13 +20847,14 @@ function qlEnsureBtn(){
 }
 setInterval(qlEnsureBtn,2000);
 function qlOpen(){
+  window._qlOpenedAt=Date.now();
   var ex=document.getElementById('ql-ov');if(ex){ex.style.display='flex';var i=document.getElementById('ql-q');if(i&&!('ontouchstart' in window)){i.focus();}return;}
   var ov=document.createElement('div');ov.id='ql-ov';
   ov.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,.45);z-index:100001;display:flex;align-items:flex-start;justify-content:center;padding:8px;box-sizing:border-box;';
   var _vv=window.visualViewport;
   var _fit=function(){if(!_vv)return;ov.style.top=_vv.offsetTop+'px';ov.style.left=_vv.offsetLeft+'px';ov.style.height=_vv.height+'px';ov.style.width=_vv.width+'px';};
   if(_vv){_vv.addEventListener('resize',_fit);_vv.addEventListener('scroll',_fit);_fit();}
-  ov.onclick=function(){ov.style.display='none';};
+  ov.onclick=function(e){if(e.target!==ov||Date.now()-(window._qlOpenedAt||0)<700)return;ov.style.display='none';};
   ov.innerHTML='<div onclick="event.stopPropagation()" style="background:#fff;border-radius:14px;width:720px;max-width:100%;max-height:100%;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.35);">'
    +'<div style="display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid #e2e8f0;"><b style="font-size:15px;">🔍 Quick Customer / Call Lookup</b><span style="flex:1"></span><button onclick="document.getElementById(\'ql-ov\').style.display=\'none\'" style="border:none;background:none;font-size:18px;cursor:pointer;">✕</button></div>'
    +'<div style="padding:12px 14px;"><input id="ql-q" name="qlx'+Date.now()+'" type="search" inputmode="search" enterkeyhint="search" oninput="qlSearch(this.value)" placeholder="Search calls &amp; customers…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-form-type="other" style="width:100%;box-sizing:border-box;border:1.5px solid #93c5fd;border-radius:10px;padding:10px 12px;font-size:16px;"><div style="font-size:11px;color:#64748b;margin-top:4px;">Your current work stays open behind this window — close it and carry on.</div></div>'
