@@ -4518,7 +4518,22 @@ async function renderDashboard(){
     // its Carry In calls — CSP On Site volume is high and not this WC's
     // concern, they only need CSP's Carry In counter-work.
     else if(window._isFullWC){q='?or=(wc_type.eq.ICP,wc_type.is.null,and(wc_type.eq.CSP,service_type.eq.Carry In))&order=created_at.desc';}
-    try{allTickets=await _sbTicketsCached(q);}catch(qe){allTickets=await sbAll('tickets','?order=created_at.desc');}
+    // Dashboard reads the slim server-side view `dash_tickets` (no timeline / photos / signatures);
+    // if the view is missing or returns nothing, fall back to the old full load automatically.
+    let _dashRows=null;
+    if(!window._dashOld){
+      try{_dashRows=await sbAll('dash_tickets',q);}catch(e){_dashRows=null;}
+      if(_dashRows&&!_dashRows.length)_dashRows=null;
+    }
+    if(!_dashRows){
+      try{allTickets=await _sbTicketsCached(q);}catch(qe){allTickets=await sbAll('tickets','?order=created_at.desc');}
+      _dashRows=allTickets;
+    }else if(!window._atFillQueued){
+      // other pages still expect allTickets to be filled — do it once per session, quietly in the background
+      window._atFillQueued=true;
+      setTimeout(function(){if(!allTickets||!allTickets.length){_sbTicketsCached(q).then(function(d){if(!allTickets||!allTickets.length)allTickets=d;}).catch(function(){});}},4000);
+    }
+    window._dashAll=_dashRows;
     // Dashboard period filter
     const _dpf=window._dashPeriod||'all';
     const _dpFrom=window._dashFromDate||null;const _dpTo=window._dashToDate||null;
@@ -4529,8 +4544,8 @@ async function renderDashboard(){
     // from every dashboard count below — they're parked in their own
     // Follow-Ups page/KPI until their date arrives, so they don't inflate
     // Pending/In-Progress/etc counts with work nobody can act on yet.
-    const followUpTix=allTickets.filter(t=>t.followup_active);
-    const dashTix=(_dpr?allTickets.filter(t=>{if(!t.created_at)return false;const d=new Date(t.created_at);return d>=_dpr[0]&&d<=_dpr[1];}):allTickets)
+    const followUpTix=window._dashAll.filter(t=>t.followup_active);
+    const dashTix=(_dpr?window._dashAll.filter(t=>{if(!t.created_at)return false;const d=new Date(t.created_at);return d>=_dpr[0]&&d<=_dpr[1];}):window._dashAll)
       .filter(t=>!(t.followup_active&&t.followup_date&&t.followup_date>_dashToday));
     const _dpLabel=(()=>{if(_dpf==='today')return'Today';if(_dpf==='week')return'This Week';if(_dpf==='month')return'This Month';if(_dpf==='lastmonth')return'Last Month';if(_dpf==='custom'&&_dpFrom&&_dpTo)return _dpFrom+' to '+_dpTo;return'All Time';})();
     const total=dashTix.length;
@@ -4542,7 +4557,7 @@ async function renderDashboard(){
     const closed=dashTix.filter(isTicketClosed).length;
     const unalloc=dashTix.filter(t=>isTicketActive(t)&&t.status!=='Sent to MSC'&&(!t.assigned_to||t.assigned_to==='')).length;
     const pendingApproval=dashTix.filter(t=>t.status==='Pending Customer Approval').length;
-    const payPendingList=allTickets.filter(t=>{const pi=_nwPayInfo(t);return pi&&pi.st!=='received'&&_PAY_FINAL_STATUSES.indexOf(t.status)!==-1;});
+    const payPendingList=window._dashAll.filter(t=>{const pi=_nwPayInfo(t);return pi&&pi.st!=='received'&&_PAY_FINAL_STATUSES.indexOf(t.status)!==-1;});
     const payPendingCnt=payPendingList.length;
     const payPendingAmt=payPendingList.reduce((a,t)=>a+_nwPayInfo(t).amt,0);
     const payNotCollectedCnt=payPendingList.filter(t=>!t.payment_mode).length;
@@ -4556,7 +4571,7 @@ async function renderDashboard(){
       // so both pages always show the same number.
       const byEng={};
       {const _f=_dpr?_dpr[0].toLocaleDateString('en-CA'):'0000-00-00';const _t=_dpr?_dpr[1].toLocaleDateString('en-CA'):'9999-99-99';
-       allTickets.forEach(t=>{if(!t.assigned_to)return;if(MYRPT_DONE_STATUSES.indexOf(t.status)===-1)return;const d=_engClosedDate(t);if(!d||d<_f||d>_t)return;const k=t.assigned_name||t.assigned_to;byEng[k]=(byEng[k]||0)+1;});}
+       window._dashAll.forEach(t=>{if(!t.assigned_to)return;if(MYRPT_DONE_STATUSES.indexOf(t.status)===-1)return;const d=t.eng_closed_date||_engClosedDate(t);if(!d||d<_f||d>_t)return;const k=t.assigned_name||t.assigned_to;byEng[k]=(byEng[k]||0)+1;});}
       Object.keys(byEng).forEach(k=>{});
       const maxE=Math.max(...Object.values(byEng),1);
       // Tickets come newest-first, so key by YYYY-MM and sort chronologically; show the
@@ -4618,12 +4633,12 @@ async function renderDashboard(){
       chartHtml=`
       <!-- KPI Row 2: Status breakdown -->
       <div class="kpi-prem-grid">
-        <div class="kpi-prem kpi-prem-blue" style="cursor:pointer;" onclick="showKpiDetail('In Progress',allTickets.filter(function(t){return t.status==='In Progress';}))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">In Progress</div><span class="kp-icon">⚡</span></div><div class="kp-val">${inProgress}</div><div class="kp-sub">Being worked on</div></div>
-        <div class="kpi-prem kpi-prem-amber" style="cursor:pointer;" onclick="showKpiDetail('Pending Parts',allTickets.filter(function(t){return t.status==='Pending Parts';}))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Pending Parts</div><span class="kp-icon">🔩</span></div><div class="kp-val">${pendParts}</div><div class="kp-sub">Awaiting spare parts</div></div>
-        <div class="kpi-prem kpi-prem-cyan" style="cursor:pointer;" onclick="showKpiDetail('Pending (Carry In)',allTickets.filter(function(t){return t.service_type==='Carry In'&&!['Closed','Delivered','Call Cancel','Customer Reject','Resolved By Phone','Repaired','Pending for Delivery'].includes(t.status);}))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Pending Repair</div><span class="kp-icon">🔧</span></div><div class="kp-val">${pendRepair}</div><div class="kp-sub">Carry In — any pending stage</div></div>
-        <div class="kpi-prem kpi-prem-teal" style="cursor:pointer;" onclick="showKpiDetail('Pending Delivery (Carry In)',allTickets.filter(function(t){return t.service_type==='Carry In'&&['Repaired','Pending for Delivery'].includes(t.status);}))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Pending Delivery</div><span class="kp-icon">📦</span></div><div class="kp-val">${pendDeliveryCI}</div><div class="kp-sub">Repaired — awaiting pickup</div></div>
-        <div class="kpi-prem kpi-prem-slate" style="cursor:pointer;" onclick="showKpiDetail('Cancelled',allTickets.filter(isTicketCancelled))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Cancelled</div><span class="kp-icon">🚫</span></div><div class="kp-val">${cancelled}</div><div class="kp-sub">Call cancelled</div></div>
-        ${(currentUser.role==='admin'||currentUser.role_type==='work_controller'||window._isCspMgr)?`<div class="kpi-prem kpi-prem-red" style="cursor:pointer;${pendCancelApprovalCount?'':'opacity:.6;'}" onclick="showKpiDetail('Cancel — Pending Approval',allTickets.filter(function(t){return t.pending_cancel;}))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Cancel Approval</div><span class="kp-icon">⏳</span></div><div class="kp-val">${pendCancelApprovalCount}</div><div class="kp-sub">Awaiting your decision</div></div>`:''}
+        <div class="kpi-prem kpi-prem-blue" style="cursor:pointer;" onclick="showKpiDetail('In Progress',window._dashAll.filter(function(t){return t.status==='In Progress';}))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">In Progress</div><span class="kp-icon">⚡</span></div><div class="kp-val">${inProgress}</div><div class="kp-sub">Being worked on</div></div>
+        <div class="kpi-prem kpi-prem-amber" style="cursor:pointer;" onclick="showKpiDetail('Pending Parts',window._dashAll.filter(function(t){return t.status==='Pending Parts';}))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Pending Parts</div><span class="kp-icon">🔩</span></div><div class="kp-val">${pendParts}</div><div class="kp-sub">Awaiting spare parts</div></div>
+        <div class="kpi-prem kpi-prem-cyan" style="cursor:pointer;" onclick="showKpiDetail('Pending (Carry In)',window._dashAll.filter(function(t){return t.service_type==='Carry In'&&!['Closed','Delivered','Call Cancel','Customer Reject','Resolved By Phone','Repaired','Pending for Delivery'].includes(t.status);}))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Pending Repair</div><span class="kp-icon">🔧</span></div><div class="kp-val">${pendRepair}</div><div class="kp-sub">Carry In — any pending stage</div></div>
+        <div class="kpi-prem kpi-prem-teal" style="cursor:pointer;" onclick="showKpiDetail('Pending Delivery (Carry In)',window._dashAll.filter(function(t){return t.service_type==='Carry In'&&['Repaired','Pending for Delivery'].includes(t.status);}))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Pending Delivery</div><span class="kp-icon">📦</span></div><div class="kp-val">${pendDeliveryCI}</div><div class="kp-sub">Repaired — awaiting pickup</div></div>
+        <div class="kpi-prem kpi-prem-slate" style="cursor:pointer;" onclick="showKpiDetail('Cancelled',window._dashAll.filter(isTicketCancelled))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Cancelled</div><span class="kp-icon">🚫</span></div><div class="kp-val">${cancelled}</div><div class="kp-sub">Call cancelled</div></div>
+        ${(currentUser.role==='admin'||currentUser.role_type==='work_controller'||window._isCspMgr)?`<div class="kpi-prem kpi-prem-red" style="cursor:pointer;${pendCancelApprovalCount?'':'opacity:.6;'}" onclick="showKpiDetail('Cancel — Pending Approval',window._dashAll.filter(function(t){return t.pending_cancel;}))"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Cancel Approval</div><span class="kp-icon">⏳</span></div><div class="kp-val">${pendCancelApprovalCount}</div><div class="kp-sub">Awaiting your decision</div></div>`:''}
         <div class="kpi-prem" style="cursor:pointer;background:#faf5ff;border-color:#c084fc;${followUpTix.length?'':'opacity:.6;'}" onclick="navigate('followups')"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><div class="kp-label">Follow-Up Pending</div><span class="kp-icon">📅</span></div><div class="kp-val" style="color:#7c3aed;">${followUpTix.length}</div><div class="kp-sub">Customer asked to postpone</div></div>
       </div>
       <!-- Charts Row 1: Engineer vertical bars + Call type pie -->
@@ -4768,7 +4783,7 @@ async function renderDashboard(){
         <div class="section-header"><h2>Recent Tickets</h2>${currentUser.role==='admin'?'<button class="btn btn-primary btn-sm" onclick="openNewCall()">+ New Call</button>':''}</div>
         <div class="table-wrap"><table>
           <thead><tr><th>Ticket</th><th>Customer</th><th>Model</th><th>Problem</th><th>Engineer</th><th>Status</th><th>Date</th><th>Action</th></tr></thead>
-          <tbody>${allTickets.filter(t=>!['Delivered','Call Cancel'].includes(t.status)).slice(0,10).map(t=>`<tr>
+          <tbody>${window._dashAll.filter(t=>!['Delivered','Call Cancel'].includes(t.status)).slice(0,10).map(t=>`<tr>
             <td><b>${t.id}</b></td><td>${t.cname||'-'}</td><td>${t.model||'-'}</td><td>${t.problem||'-'}</td>
             <td>${t.assigned_name||'<span style="color:var(--danger);font-size:12px;">Unassigned</span>'}</td>
             <td>${statusBadge(t.status)}</td>
