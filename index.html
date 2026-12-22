@@ -5801,6 +5801,33 @@ async function renderTickets(){
       }
       // ACCT001: no wc_type filter — sees all tickets (CSP + ICP)
     }
+    // Progressive load: the default list only shows OPEN calls (~30), so fetch just those first
+    // for an instant page, then pull the full history quietly in the background (search / status
+    // filters / reports need all of it). Special dashboard-link filters keep the old full load.
+    const _wantFull=!!(window._pendingPayFilter||window._pendingInvFilter);
+    const _cached=window._tkCache&&window._tkCache.q===q&&Date.now()-window._tkCache.at<45000;
+    if(!_wantFull&&!_cached){
+      let _open=null;
+      try{
+        const _excl='('+TERMINAL_TICKET_STATUSES.map(function(x){return '"'+encodeURIComponent(x)+'"';}).join(',')+')';
+        _open=await sbAll('tickets',q+'&status=not.in.'+_excl+'&select='+(window._tkListCols||'*'));
+      }catch(e){_open=null;}
+      if(_open&&_open.length){
+        allTickets=_open;
+        renderTicketTable();
+        const _tok=window._tkLoadTok=(window._tkLoadTok||0)+1;
+        _sbTicketsCached(q).then(function(full){
+          if(_tok!==window._tkLoadTok)return;
+          allTickets=full;
+          if(currentPage==='tickets'){
+            const F=window._tkF||{};
+            const _any=Object.keys(F).some(function(k){return F[k];})||(document.getElementById('ticket-search')&&document.getElementById('ticket-search').value);
+            if(_any&&typeof filterTickets==='function')filterTickets(true);
+          }
+        }).catch(function(){});
+        return;
+      }
+    }
     try{allTickets=await _sbTicketsCached(q);}catch(qe){allTickets=await sbAll('tickets','?order=created_at.desc');}
     renderTicketTable();
   }
