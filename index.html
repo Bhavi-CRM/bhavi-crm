@@ -20418,15 +20418,31 @@ async function loadMyApprovalsWidget(){
 
 // ===== Quick Customer / Call Lookup (floating, works over any page or form) =====
 var _qlT=null;
+function qlClampPos(x,y){var w=window.innerWidth,h=window.innerHeight,sz=46;return {x:Math.min(Math.max(4,x),w-sz-4),y:Math.min(Math.max(4,y),h-sz-4)};}
+function qlApplyPos(b){
+  var p=null;try{p=JSON.parse(localStorage.getItem('ql_pos')||'null');}catch(e){}
+  var w=window.innerWidth,h=window.innerHeight;
+  var x=p&&typeof p.fx==='number'?p.fx*w:w-46-14, y=p&&typeof p.fy==='number'?p.fy*h:h-46-72;
+  var c=qlClampPos(x,y);b.style.left=c.x+'px';b.style.top=c.y+'px';b.style.right='auto';b.style.bottom='auto';
+}
 function qlEnsureBtn(){
   var b=document.getElementById('ql-fab');
   var ok=!!(typeof currentUser!=='undefined'&&currentUser&&currentUser.role!=='peon'&&document.getElementById('login-screen')&&document.getElementById('login-screen').style.display==='none');
   if(!b){
-    b=document.createElement('button');b.id='ql-fab';b.innerHTML='🔍 Quick Search';
-    b.style.cssText='position:fixed;right:14px;bottom:72px;z-index:9990;background:#1d4ed8;color:#fff;border:none;border-radius:99px;padding:10px 16px;font-size:13px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.3);cursor:pointer;display:none;';
-    b.onclick=qlOpen;document.body.appendChild(b);
+    b=document.createElement('button');b.id='ql-fab';b.title='Quick Search (drag to move)';
+    b.innerHTML='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.5" y1="15.5" x2="21" y2="21"/></svg>';
+    b.style.cssText='position:fixed;z-index:9990;width:46px;height:46px;border-radius:50%;background:rgba(29,78,216,.88);border:none;box-shadow:0 3px 12px rgba(0,0,0,.3);cursor:grab;display:none;padding:0;align-items:center;justify-content:center;touch-action:none;-webkit-tap-highlight-color:transparent;';
+    document.body.appendChild(b);qlApplyPos(b);
+    var sx=0,sy=0,ox=0,oy=0,moved=false,down=false;
+    b.addEventListener('pointerdown',function(e){down=true;moved=false;sx=e.clientX;sy=e.clientY;var r=b.getBoundingClientRect();ox=r.left;oy=r.top;try{b.setPointerCapture(e.pointerId);}catch(x){}});
+    b.addEventListener('pointermove',function(e){if(!down)return;var dx=e.clientX-sx,dy=e.clientY-sy;if(!moved&&Math.abs(dx)+Math.abs(dy)<6)return;moved=true;var c=qlClampPos(ox+dx,oy+dy);b.style.left=c.x+'px';b.style.top=c.y+'px';b.style.right='auto';b.style.bottom='auto';e.preventDefault();});
+    b.addEventListener('pointerup',function(e){if(!down)return;down=false;try{b.releasePointerCapture(e.pointerId);}catch(x){}
+      if(moved){var r=b.getBoundingClientRect();try{localStorage.setItem('ql_pos',JSON.stringify({fx:r.left/window.innerWidth,fy:r.top/window.innerHeight}));}catch(x){}}
+      else{qlOpen();}});
+    b.addEventListener('pointercancel',function(){down=false;});
+    window.addEventListener('resize',function(){qlApplyPos(b);});
   }
-  b.style.display=ok?'':'none';
+  b.style.display=ok?'flex':'none';
 }
 setInterval(qlEnsureBtn,2000);
 function qlOpen(){
@@ -20489,6 +20505,90 @@ function qlSearch(q){
 }
 function qlToggle(i){var d=document.getElementById('ql-d'+i);if(d)d.style.display=d.style.display==='none'?'block':'none';}
 function qlOpenTicket(id){var o=document.getElementById('ql-ov');if(o)o.style.display='none';viewTicket(id);}
+
+
+// ===== Multi-part batch for Issue / Usage / Direct Warranty Issue =====
+// The existing single-part save functions are reused untouched: for every part in the list we
+// fill the same form fields and call the same save function. Alerts are collected into ONE summary.
+var _BP={
+  ei:{modal:'modal-eng-issue',save:function(){return saveEngIssue();},view:'overview',
+      part:'ei-part',label:'ei-part-q',qty:'ei-qty',extra:[],clearAfter:['notes']},
+  eu:{modal:'modal-eng-use',save:function(){return saveEngUse();},view:'overview',
+      part:'eu-part',label:'eu-part-q',qty:'eu-qty',extra:['eu-jobsheet','eu-warranty','eu-notes'],clearAfter:[]},
+  dwi:{modal:'modal-direct-warranty-issue',save:function(){return saveDirectWarrantyIssue();},view:'warranty-pending',
+      part:'dwi-part',label:'dwi-part-q',qty:'dwi-qty',extra:['dwi-jobsheet','dwi-notes'],clearAfter:[]}
+};
+window._bpList={ei:[],eu:[],dwi:[]};
+function _bpEl(id){return document.getElementById(id);}
+function _bpRender(k){
+  var c=_BP[k],modal=_bpEl(c.modal);if(!modal)return;
+  var box=_bpEl(k+'-staged');
+  if(!box){box=document.createElement('div');box.id=k+'-staged';box.style.cssText='margin-top:8px;';var body=modal.querySelector('.modal-body');if(body)body.appendChild(box);}
+  var a=window._bpList[k];
+  if(!a.length){box.innerHTML='';return;}
+  box.innerHTML='<div style="font-size:12px;font-weight:700;color:#0d9488;margin-bottom:4px;">📋 Parts in list ('+a.length+')</div>'+a.map(function(x,i){
+    return '<div style="display:flex;gap:8px;align-items:center;font-size:12.5px;background:var(--bg);border-radius:8px;padding:5px 9px;margin-bottom:4px;"><span style="flex:1;"><b>'+escHtml(x.label||'')+'</b> × '+x.qty+(x.vals['eu-jobsheet']||x.vals['dwi-jobsheet']?' · SE: '+escHtml(x.vals['eu-jobsheet']||x.vals['dwi-jobsheet']):'')+(x.vals['eu-warranty']?' · 🛡️ Warranty':'')+'</span><button onclick="bpRemove(\''+k+'\','+i+')" style="border:none;background:none;color:#dc2626;cursor:pointer;font-size:14px;">✕</button></div>';}).join('');
+}
+function bpRemove(k,i){window._bpList[k].splice(i,1);_bpRender(k);}
+function bpAdd(k){
+  var c=_BP[k],pid=(_bpEl(c.part)||{}).value,label=(_bpEl(c.label)||{}).value||'';
+  var qty=parseInt((_bpEl(c.qty)||{}).value)||0;
+  if(!pid){alert('Please select a part from the list first.');return false;}
+  if(qty<=0){alert('Quantity must be at least 1.');return false;}
+  var vals={};
+  c.extra.forEach(function(id){var e=_bpEl(id);if(e)vals[id]=(e.type==='checkbox')?e.checked:e.value;});
+  window._bpList[k].push({pid:pid,label:label,qty:qty,vals:vals});
+  // clear only the part fields — engineer / SE Call ID / warranty stay for the next part
+  _bpEl(c.part).value='';_bpEl(c.label).value='';_bpEl(c.qty).value=1;
+  _bpRender(k);return true;
+}
+async function bpSubmit(k){
+  var c=_BP[k];
+  // include a part that is selected but not yet added
+  if((_bpEl(c.part)||{}).value){if(!bpAdd(k))return;}
+  var list=window._bpList[k].slice();
+  if(!list.length){alert('Please select at least one part.');return;}
+  if(list.length===1){ // single part: exactly the old behaviour
+    _bpEl(c.part).value=list[0].pid;_bpEl(c.label).value=list[0].label;_bpEl(c.qty).value=list[0].qty;
+    c.extra.forEach(function(id){var e=_bpEl(id);if(e&&list[0].vals[id]!==undefined){if(e.type==='checkbox')e.checked=list[0].vals[id];else e.value=list[0].vals[id];}});
+    window._bpList[k]=[];_bpRender(k);return c.save();
+  }
+  var msgs=[],okN=0,failed=[];
+  var _alert=window.alert,_close=window.closeModal,_render=window.renderEngParts;
+  window.alert=function(m){msgs.push(String(m));};
+  window.renderEngParts=function(){};
+  try{
+    for(var n=0;n<list.length;n++){
+      var it=list[n],closed=false;
+      _bpEl(c.part).value=it.pid;_bpEl(c.label).value=it.label;_bpEl(c.qty).value=it.qty;
+      c.extra.forEach(function(id){var e=_bpEl(id);if(e&&it.vals[id]!==undefined){if(e.type==='checkbox')e.checked=it.vals[id];else e.value=it.vals[id];}});
+      window.closeModal=function(id){if(id===c.modal)closed=true;return _close.apply(this,arguments);};
+      var before=msgs.length;
+      try{await c.save();}catch(e){msgs.push('Error: '+(e&&e.message));}
+      if(closed){okN++;}else{failed.push(it.label+' × '+it.qty);}
+      // the save closes the modal on success — re-open it for the next part
+      if(n<list.length-1){var m=_bpEl(c.modal);if(m)m.classList.remove('hidden');}
+    }
+  }finally{
+    window.alert=_alert;window.closeModal=_close;window.renderEngParts=_render;
+  }
+  window._bpList[k]=[];_bpRender(k);
+  try{renderEngParts(c.view);}catch(e){}
+  var out='✅ '+okN+' of '+list.length+' part(s) saved.';
+  if(failed.length){out+='\n\n⚠️ NOT saved (fix and add again):\n• '+failed.join('\n• ');
+    _bpEl(c.modal).classList.remove('hidden');
+  }
+  var uniq=msgs.filter(function(m,i){return msgs.indexOf(m)===i;});
+  if(uniq.length)out+='\n\nMessages:\n'+uniq.slice(0,6).join('\n---\n');
+  alert(out);
+}
+(function(){
+  ['openEngIssue','openEngUse','openDirectWarrantyIssue'].forEach(function(fn){
+    var k={openEngIssue:'ei',openEngUse:'eu',openDirectWarrantyIssue:'dwi'}[fn],orig=window[fn];
+    if(typeof orig!=='function')return;
+    window[fn]=function(){window._bpList[k]=[];var r=orig.apply(this,arguments);try{_bpRender(k);}catch(e){}return r;};
+  });
+})();
 
 // ===== TARGET MODULE =====
 async function loadMyTargetWidget(tickets){
@@ -29419,7 +29519,8 @@ async function saveInquiry(editId){
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-eng-issue')">Cancel</button>
-      <button class="btn btn-primary" onclick="saveEngIssue()">Issue Parts</button>
+      <button class="btn btn-success" onclick="bpAdd('ei')">➕ Add to List</button>
+      <button class="btn btn-primary" onclick="bpSubmit('ei')">Issue Parts</button>
     </div>
   </div>
 </div>
@@ -29446,7 +29547,8 @@ async function saveInquiry(editId){
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-eng-use')">Cancel</button>
-      <button class="btn" style="background:#d97706;color:#fff;" onclick="saveEngUse()">Record Usage</button>
+      <button class="btn btn-success" onclick="bpAdd('eu')">➕ Add to List</button>
+      <button class="btn" style="background:#d97706;color:#fff;" onclick="bpSubmit('eu')">Record Usage</button>
     </div>
   </div>
 </div>
@@ -29470,7 +29572,8 @@ async function saveInquiry(editId){
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeModal('modal-direct-warranty-issue')">Cancel</button>
-      <button class="btn" style="background:#0369a1;color:#fff;" onclick="saveDirectWarrantyIssue()">📦 Save & Track</button>
+      <button class="btn btn-success" onclick="bpAdd('dwi')">➕ Add to List</button>
+      <button class="btn" style="background:#0369a1;color:#fff;" onclick="bpSubmit('dwi')">📦 Save & Track</button>
     </div>
   </div>
 </div>
