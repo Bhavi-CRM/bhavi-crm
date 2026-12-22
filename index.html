@@ -20817,6 +20817,22 @@ async function loadMyApprovalsWidget(){
 }
 
 
+// ===== Global fix: selecting text in a field and releasing the mouse outside the pop-up must NOT close the pop-up =====
+(function(){
+  var downT=null;
+  var rec=function(e){downT=e.target;};
+  document.addEventListener('pointerdown',rec,true);
+  document.addEventListener('mousedown',rec,true);
+  document.addEventListener('touchstart',rec,true);
+  document.addEventListener('keydown',function(){downT=null;},true);
+  document.addEventListener('click',function(e){
+    var d=downT;downT=null;
+    // a real mouse/touch click whose target is an ANCESTOR of where the press started = the press began inside
+    // (e.g. a text box) and was released outside it (drag-select) -> browser fires click on the backdrop; ignore it
+    if(e.isTrusted&&e.detail>0&&d&&e.target!==d&&e.target.contains&&e.target.contains(d)){e.stopImmediatePropagation();e.preventDefault();}
+  },true);
+})();
+
 // ===== Quick Customer / Call Lookup (floating, works over any page or form) =====
 var _qlT=null;
 function qlClampPos(x,y){var w=window.innerWidth,h=window.innerHeight,sz=46;return {x:Math.min(Math.max(4,x),w-sz-4),y:Math.min(Math.max(4,y),h-sz-4)};}
