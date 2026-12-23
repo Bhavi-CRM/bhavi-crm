@@ -6384,7 +6384,7 @@ async function renderMyCalls(){
                     ${t.problem?`<div style="font-size:12px;font-weight:700;color:#b45309;margin-top:2px;">🔧 ${t.problem}</div>`:''}
                     ${t.remarks?`<div onclick="event.stopPropagation();showRemarkHistory('${t.id}')" style="cursor:pointer;font-size:11px;font-weight:700;color:#92400e;background:#fef3c7;border-radius:6px;padding:3px 8px;margin-top:4px;" title="Click to see remark history">📝 WC Remark: ${t.remarks}</div>`:''}
                   </div>
-                  <div style="flex-shrink:0;">${statusBadge(t.status)}</div>
+                  <div style="flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;gap:5px;">${statusBadge(t.status)}${t.status==='Pending Customer Approval'?`<button class="btn btn-outline btn-sm" style="border-color:#7c3aed;color:#7c3aed;padding:3px 9px;font-size:11px;" onclick="event.stopPropagation();openQuotation('${t.id}')">📄 Quotation</button>`:''}</div>
                 </div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;font-size:12px;color:var(--text-muted);margin-bottom:10px;">
                   <div>📱 <b style="color:var(--text);">${t.model||'-'}</b></div>
@@ -8811,7 +8811,7 @@ async function openQuotation(ticketId){
   document.body.appendChild(ov);
   window._qtTicketId=t?t.id:'';
   var sp=(t&&t.spares||[]).filter(function(s){return s.code||s.name;});
-  if(sp.length)sp.forEach(function(s){qtAddRow({code:s.code,name:s.name,qty:s.qty||1,price:s.price||0});});else qtAddRow();
+  if(sp.length)sp.forEach(function(s){var pr=parseFloat(s.price)||0;if(!pr&&s.code){var iv=(allInventory||[]).find(function(i){return String(i.part_code||'').toUpperCase()===String(s.code).toUpperCase();});if(iv)pr=parseFloat(iv.unit_price)||0;}qtAddRow({code:s.code,name:s.name,qty:s.qty||1,price:pr});});else qtAddRow();
   qtCalc();
 }
 function _qtCollect(){
@@ -10873,6 +10873,7 @@ function renderInvStockTab(){
         <button class="btn btn-outline btn-sm" onclick="downloadInvTemplate()">📄 Template</button>
         <button class="btn btn-outline btn-sm" onclick="importInv()">📥 Import</button>
         ${currentUser.role==='admin'&&!window._isCspMgr?'<button class="btn btn-outline btn-sm" style="border-color:#c2410c;color:#c2410c;" onclick="openBulkPriceUpdate()">💲 Bulk Price/MRP Update</button>':''}
+        ${currentUser.role==='admin'&&!window._isCspMgr?'<button class="btn btn-outline btn-sm" style="border-color:#15803d;color:#15803d;" onclick="openStockAsOn()">📊 Stock As On Date</button>':''}
         <button class="btn btn-success btn-sm" onclick="exportInvExcel()">⬇️ Export Excel</button>
         <button class="btn btn-danger btn-sm" onclick="deleteSelectedInv()">🗑️ Delete</button>
         <button class="btn btn-primary btn-sm" onclick="openAddInv()">+ Add Part</button>
@@ -12549,6 +12550,148 @@ function importInv(){const input=document.createElement('input');input.type='fil
 // path, and this Excel upload has been reliable throughout the CRM.
 // ════════════════════════════════════════════════════════════
 window._bulkPriceRows=[];
+// ════════════════════════════════════════════════════════════
+// STOCK "AS ON DATE" from Excel (Admin) — sets CRM stock = Excel stock for MATCHING part codes only.
+// Excel lower than CRM  → difference is recorded in Sales history   (Stock update by admin)
+// Excel higher than CRM → difference is recorded in Purchase history (Stock update by admin)
+// ════════════════════════════════════════════════════════════
+window._soPlan=null;
+function openStockAsOn(){
+  if(!(currentUser.role==='admin'&&!window._isCspMgr)){alert('⛔ Stock As-On-Date update is Admin only.');return;}
+  window._soPlan=null;
+  var ex=document.getElementById('stock-ason-modal');if(ex)ex.remove();
+  var ov=document.createElement('div');ov.id='stock-ason-modal';ov.className='modal-overlay';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:760px;max-height:92vh;overflow-y:auto;">'
+   +'<div class="modal-header"><h2>📊 Stock As On Date (Excel)</h2><button class="close-btn" onclick="document.getElementById(\'stock-ason-modal\').remove()">✕</button></div>'
+   +'<div class="modal-body">'
+   +'<div style="background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:12.5px;color:#166534;line-height:1.6;">'
+   +'Upload an Excel with <b>Part Code</b> and <b>Stock</b>. Only part codes that <b>match</b> our inventory are changed — all other parts stay untouched.<br>'
+   +'• Excel stock <b>lower</b> than CRM → difference is saved as a <b>Sale</b> (“Stock update by admin”).<br>'
+   +'• Excel stock <b>higher</b> than CRM → difference is saved as a <b>Purchase</b> (“Stock update by admin”).<br>'
+   +'• Same stock → no change. Entries carry ₹0 value, so sales / purchase totals are not affected.</div>'
+   +'<div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:12px;">'
+   +'<div><label style="font-size:12px;font-weight:700;display:block;">Stock as on date</label><input type="date" id="so-date" value="'+new Date().toLocaleDateString('en-CA')+'" max="'+new Date().toLocaleDateString('en-CA')+'" style="padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:14px;"></div>'
+   +'<input type="file" id="so-file" accept=".xlsx,.xls,.csv" style="display:none;" onchange="uploadStockAsOnFile(this)">'
+   +'<button class="btn btn-outline btn-sm" onclick="document.getElementById(\'so-file\').click()">📥 Upload Excel / CSV</button>'
+   +'<button class="btn btn-outline btn-sm" onclick="downloadStockAsOnTemplate()">📄 Template</button></div>'
+   +'<div id="so-summary"></div><div id="so-preview"></div>'
+   +'<button class="btn btn-primary" id="so-apply" style="width:100%;margin-top:14px;" onclick="applyStockAsOn()" disabled>✅ Apply Stock Update</button>'
+   +'<div id="so-progress" style="margin-top:10px;font-size:13px;font-weight:600;color:#c2410c;"></div>'
+   +'</div></div>';
+  document.body.appendChild(ov);
+}
+function downloadStockAsOnTemplate(){
+  var ws=XLSX.utils.json_to_sheet([{'Part Code':'YH1-2401-000','Stock':3}]);var wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,'Stock');XLSX.writeFile(wb,'stock_as_on_date_template.xlsx');
+}
+function uploadStockAsOnFile(inp){
+  var f=inp.files&&inp.files[0];if(!f)return;
+  var sm=document.getElementById('so-summary');sm.innerHTML='<div style="font-size:13px;color:#0369a1;">Reading file…</div>';
+  var rd=new FileReader();
+  rd.onload=async function(ev){
+    try{
+      var wb=XLSX.read(ev.target.result,{type:'binary'});
+      var rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''});
+      await _soBuildPlan(rows);
+    }catch(e){sm.innerHTML='<div style="color:#dc2626;font-size:13px;">❌ Could not read this file: '+escHtml(e.message)+'</div>';}
+    inp.value='';
+  };
+  rd.readAsBinaryString(f);
+}
+function _soNormCode(c){return String(c==null?'':c).toUpperCase().replace(/\s+/g,'').trim();}
+async function _soBuildPlan(rows){
+  var sm=document.getElementById('so-summary'),pv=document.getElementById('so-preview'),btn=document.getElementById('so-apply');
+  btn.disabled=true;pv.innerHTML='';
+  sm.innerHTML='<div style="font-size:13px;color:#0369a1;">Loading current inventory…</div>';
+  try{allInventory=await sbAll('inventory','?order=item_name');}catch(e){}
+  if(!rows.length){sm.innerHTML='<div style="color:#dc2626;font-size:13px;">❌ The file has no rows.</div>';return;}
+  var keys=Object.keys(rows[0]),codeK=null,qtyK=null;
+  var CK=['partcode','itemcode','code','partno','partnumber','partcodeno'],QK=['stock','qty','quantity','closingstock','physicalstock','currentstock','qtyinstock','asondatestock','balance','stockqty'];
+  keys.forEach(function(k){var n=String(k).toLowerCase().replace(/[^a-z]/g,'');if(!codeK&&CK.indexOf(n)!==-1)codeK=k;if(!qtyK&&QK.indexOf(n)!==-1)qtyK=k;});
+  if(!codeK||!qtyK){sm.innerHTML='<div style="color:#dc2626;font-size:13px;">❌ Could not find the columns. The first row must have headings <b>Part Code</b> and <b>Stock</b>. Found: '+escHtml(keys.join(', '))+'</div>';return;}
+  var byCode={};allInventory.forEach(function(i){var c=_soNormCode(i.part_code);if(c)byCode[c]=i;});
+  var target={},dups=0,invalid=[],excelRows=0;
+  rows.forEach(function(r,ix){
+    var c=_soNormCode(r[codeK]);if(!c)return;excelRows++;
+    var raw=String(r[qtyK]==null?'':r[qtyK]).replace(/,/g,'').trim();
+    if(raw===''){invalid.push(c+' (stock blank)');return;}
+    var q=Number(raw);
+    if(!isFinite(q)||q<0||Math.round(q)!==q){invalid.push(c+' (stock "'+raw+'")');return;}
+    if(c in target)dups++;
+    target[c]=q;
+  });
+  var changes=[],same=0,unmatched=[];
+  Object.keys(target).forEach(function(c){
+    var inv=byCode[c];if(!inv){unmatched.push(c);return;}
+    var cur=parseInt(inv.qty_in_stock)||0,t=target[c];
+    if(t===cur){same++;return;}
+    changes.push({id:inv.id,code:inv.part_code,name:inv.item_name||'',cur:cur,target:t,diff:t-cur});
+  });
+  changes.sort(function(a,b){return String(a.code).localeCompare(String(b.code));});
+  window._soPlan={changes:changes,target:target};
+  var sales=changes.filter(function(x){return x.diff<0;}),purs=changes.filter(function(x){return x.diff>0;});
+  var box=function(n,l,c,bg){return '<div style="background:'+bg+';border-radius:8px;padding:8px 14px;font-size:13px;"><b style="color:'+c+';font-size:16px;">'+n+'</b> '+l+'</div>';};
+  sm.innerHTML='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">'
+   +box(excelRows,'rows in Excel','#1d4ed8','#eff6ff')
+   +box(Object.keys(target).length-unmatched.length,'matched in CRM','#15803d','#f0fdf4')
+   +box(sales.length+' parts / '+sales.reduce(function(a,x){return a-x.diff;},0)+' pcs','→ Sale (stock decreases)','#b91c1c','#fef2f2')
+   +box(purs.length+' parts / '+purs.reduce(function(a,x){return a+x.diff;},0)+' pcs','→ Purchase (stock increases)','#0f766e','#f0fdfa')
+   +box(same,'already same','#64748b','#f1f5f9')
+   +box(unmatched.length,'not in CRM (ignored)','#92400e','#fffbeb')+'</div>'
+   +(dups?'<div style="font-size:12px;color:#92400e;background:#fffbeb;border-radius:8px;padding:6px 10px;margin-bottom:6px;">⚠️ '+dups+' part code(s) appear more than once in the Excel — the LAST row of each is used.</div>':'')
+   +(invalid.length?'<div style="font-size:12px;color:#b91c1c;background:#fef2f2;border-radius:8px;padding:6px 10px;margin-bottom:6px;">⚠️ '+invalid.length+' row(s) skipped (blank / invalid stock): '+escHtml(invalid.slice(0,8).join(', '))+(invalid.length>8?' …':'')+'</div>':'');
+  if(!changes.length){pv.innerHTML='<div style="font-size:13px;color:#64748b;padding:8px 0;">Nothing to change — all matched parts already have the same stock.</div>';return;}
+  pv.innerHTML='<div style="max-height:320px;overflow:auto;border:1px solid var(--border);border-radius:8px;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead style="position:sticky;top:0;background:#f8fafc;"><tr><th style="text-align:left;padding:5px 8px;">Part Code</th><th style="text-align:left;padding:5px 8px;">Name</th><th style="padding:5px 8px;">CRM</th><th style="padding:5px 8px;">Excel</th><th style="padding:5px 8px;">Entry</th></tr></thead><tbody>'
+   +changes.slice(0,400).map(function(x){return '<tr style="border-top:1px solid #f1f5f9;"><td style="padding:4px 8px;font-weight:600;">'+escHtml(x.code)+'</td><td style="padding:4px 8px;">'+escHtml(x.name)+'</td><td style="padding:4px 8px;text-align:center;">'+x.cur+'</td><td style="padding:4px 8px;text-align:center;font-weight:700;">'+x.target+'</td><td style="padding:4px 8px;text-align:center;font-weight:700;color:'+(x.diff<0?'#b91c1c':'#0f766e')+'">'+(x.diff<0?'Sale ':'Purchase +')+(x.diff<0?x.diff:x.diff)+'</td></tr>';}).join('')
+   +'</tbody></table></div>'+(changes.length>400?'<div style="font-size:11px;color:#64748b;margin-top:4px;">Showing first 400 of '+changes.length+' changes.</div>':'');
+  btn.disabled=false;btn.textContent='✅ Apply Stock Update ('+changes.length+' parts)';
+}
+async function applyStockAsOn(){
+  var P=window._soPlan;if(!P||!P.changes.length)return;
+  var date=document.getElementById('so-date').value;if(!date){alert('Please select the "Stock as on" date.');return;}
+  var btn=document.getElementById('so-apply'),prog=document.getElementById('so-progress');
+  btn.disabled=true;prog.textContent='Checking latest stock…';
+  try{allInventory=await sbAll('inventory','?order=item_name');}catch(e){}
+  var byId={};allInventory.forEach(function(i){byId[i.id]=i;});
+  var ch=[];
+  P.changes.forEach(function(x){var inv=byId[x.id];if(!inv)return;var cur=parseInt(inv.qty_in_stock)||0;if(cur!==x.target)ch.push({id:x.id,code:inv.part_code,name:inv.item_name||'',cur:cur,target:x.target,diff:x.target-cur});});
+  if(!ch.length){alert('Nothing left to change — stock already matches.');btn.disabled=false;prog.textContent='';return;}
+  var ns=ch.filter(function(x){return x.diff<0;}).length,np=ch.length-ns;
+  var dd=date.split('-').reverse().join('-');
+  if(!confirm('Update stock as on '+dd+' for '+ch.length+' parts?\n\n• '+ns+' part(s) will get a Sale entry\n• '+np+' part(s) will get a Purchase entry\n\nCRM stock will be set equal to the Excel stock.')){btn.disabled=false;prog.textContent='';return;}
+  var ref='STOCK-UPDATE-'+date,nowIso=new Date().toISOString(),by=currentUser.name||'Admin';
+  var done=0,failed=[];
+  for(var s0=0;s0<ch.length;s0+=100){
+    var chunk=ch.slice(s0,s0+100),sales=[],purs=[],logs=[];
+    chunk.forEach(function(x){
+      var note='Stock update by admin — as on '+dd+' (CRM '+x.cur+' → Excel '+x.target+')';
+      if(x.diff<0)sales.push({sale_date:date,part_code:x.code,part_name:x.name,sale_type:'customer',customer_name:'Stock update by admin',qty:-x.diff,unit_price:0,total_amount:0,reference:ref,note:note,added_by:by,created_at:nowIso});
+      else purs.push({purchase_date:date,part_code:x.code,part_name:x.name,supplier:'Stock update by admin',qty:x.diff,unit_cost:0,invoice_no:ref,total_cost:0,note:note,added_by:by,created_at:nowIso});
+      logs.push({inventory_id:x.id,type:x.diff<0?'out':'in',qty:Math.abs(x.diff),note:note,done_by:by});
+    });
+    try{
+      if(sales.length)await sb('inventory_sales','POST',sales);
+      if(purs.length)await sb('inventory_purchases','POST',purs);
+    }catch(e){chunk.forEach(function(x){failed.push(x.code+': '+String(e.message).slice(0,80));});prog.textContent='Error in a batch — skipped it.';continue;}
+    var idx=0;
+    var worker=async function(){
+      while(idx<chunk.length){
+        var x=chunk[idx++];
+        try{await sb('inventory','PATCH',{qty_in_stock:x.target,updated_at:nowIso},'?id=eq.'+x.id);var inv=byId[x.id];if(inv)inv.qty_in_stock=x.target;done++;}
+        catch(e){failed.push(x.code+': stock not updated ('+String(e.message).slice(0,60)+')');}
+        prog.textContent='Updating… '+done+' / '+ch.length;
+      }
+    };
+    await Promise.all([worker(),worker(),worker(),worker(),worker(),worker()]);
+    try{await sb('inventory_log','POST',logs);}catch(e){}
+  }
+  var msg='✅ Stock updated for '+done+' part(s) as on '+dd+'.\nSales entries: '+ns+' part(s) · Purchase entries: '+np+' part(s) (history: "Stock update by admin").';
+  if(failed.length)msg+='\n\n❌ Problems ('+failed.length+'):\n'+failed.slice(0,15).join('\n');
+  alert(msg);
+  var m=document.getElementById('stock-ason-modal');if(m)m.remove();
+  renderInventory('stock');
+}
+
 function openBulkPriceUpdate(){
   if(!(currentUser.role==='admin'&&!window._isCspMgr)){alert('⛔ Bulk Price/MRP update is Admin only.');return;}
   window._bulkPriceRows=[];
