@@ -9997,7 +9997,7 @@ function _bwCanUse(t){
   if(currentUser.role==='admin'||currentUser.role==='work_controller'||currentUser.role_type==='work_controller'||window._isCspMgr)return true;
   return !!t&&t.assigned_name&&t.assigned_name===currentUser.name;
 }
-async function openBorrowParts(ticketId){
+async function openBorrowParts(ticketId,onlyCode){
   var ex=document.getElementById('borrow-modal');if(ex)ex.remove();
   var ov=document.createElement('div');ov.id='borrow-modal';ov.className='modal-overlay';
   ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:720px;max-height:92vh;overflow-y:auto;"><div class="modal-header"><h2>🔁 Parts held by other calls</h2><button class="close-btn" onclick="document.getElementById(\'borrow-modal\').remove()">✕</button></div><div class="modal-body" id="borrow-body"><div style="padding:20px;text-align:center;color:#64748b;">Checking stock…</div></div></div>';
@@ -10008,7 +10008,7 @@ async function openBorrowParts(ticketId){
     var t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(ticketId)+'&select=id,status,service_type,assigned_name,spares,cname,model'))[0];
     if(!t){body.innerHTML='<div style="color:#b91c1c;">Call not found.</div>';return;}
     if(!_bwCanUse(t)){body.innerHTML='<div style="color:#b91c1c;">Only Admin, Work Controller or the assigned engineer can do this.</div>';return;}
-    var spares=(t.spares||[]).filter(function(s){return s.code&&!s.stock_deducted;});
+    var spares=(t.spares||[]).filter(function(s){return s.code&&!s.stock_deducted&&(!onlyCode||String(s.code).toUpperCase()===String(onlyCode).toUpperCase());});
     var rows=[],holderIds={};
     for(var i=0;i<spares.length;i++){
       var s=spares[i],need=s.qty||1;
@@ -10057,6 +10057,7 @@ async function openBorrowParts(ticketId){
       h+='</div>';
     });
     if(!rows.length)h+='<div style="color:#64748b;">No parts with a code on this call.</div>';
+    if(onlyCode)h+='<div style="margin-top:6px;"><a href="#" onclick="openBorrowParts(\''+_bwEsc(t.id)+'\');return false;" style="font-size:12px;color:#7c3aed;font-weight:600;">Show all parts of this call</a></div>';
     body.innerHTML=h;
   }catch(e){body.innerHTML='<div style="color:#b91c1c;">Could not check: '+_bwEsc(e&&e.message||e)+'</div>';}
 }
@@ -10088,11 +10089,46 @@ async function doBorrowPart(ticketId,code,holderId,qty){
     try{await checkPendingPartsAuto();}catch(e){}
     var after=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(ticketId)+'&select=status'))[0]||{};
     var m=document.getElementById('borrow-modal');if(m)m.remove();
+    try{closeModal('modal-eng-update');closeModal('modal-ticket');}catch(e){}
     alert('✅ Done. '+code+' × '+give+' now belongs to '+ticketId+'.\n\nCall status: '+(after.status||me.status)+(after.status===me.status?'\n(Other parts of this call are still missing, so it stays in the same status.)':''));
     try{_rerenderPage();}catch(e){}
   }catch(e){alert('Could not complete: '+(e&&e.message||e));}
   finally{_bwBusy=false;}
 }
+
+// In the engineer's Update popup: for a call waiting for parts, mark every part that IS in stock but is held by
+// another (older) call, with a one-click Borrow link for that exact part.
+var _spHoldTimer=null;
+async function _markHeldParts(){
+  var nodes=document.querySelectorAll('.sp-hold:not([data-done])');
+  if(!nodes.length)return;
+  var t=window._currentUpdateTicket;
+  if(!t||['Pending Parts','Pending Engineer Stock'].indexOf(t.status)<0||!_bwCanUse(t))return;
+  for(var i=0;i<nodes.length;i++){
+    var el=nodes[i];el.setAttribute('data-done','1');
+    var code=el.getAttribute('data-code'),need=parseInt(el.getAttribute('data-need'),10)||1;
+    if(!code)continue;
+    try{
+      var raw=await getCompanyQtyByCode(code);
+      if(raw<need)continue; // genuinely short — nothing to borrow, the Out of Stock / Only-n badge already says so
+      var allC=await getPartClaims(code);
+      var rsv=_claimOthers(allC,t.id);
+      var eff=Math.max(0,raw-rsv,Math.min(raw,_lentToMe(allC,t.id)));
+      if(eff>=need)continue; // really free
+      var by=_blockingClaims(allC,t.id).map(function(c){return c.ticketId;});
+      el.innerHTML='<span style="font-size:9px;font-weight:700;color:#92400e;background:#fef3c7;padding:1px 5px;border-radius:4px;white-space:nowrap;" title="Held for: '+_bwEsc(by.join(', '))+'">🔒 Held by '+_bwEsc((by[0]||'other call')+(by.length>1?' +'+(by.length-1):''))+'</span> '
+        +'<button type="button" class="btn btn-sm" style="background:#7c3aed;color:#fff;border:none;padding:2px 8px;font-size:10px;" onclick="openBorrowParts(\''+_bwEsc(t.id)+'\',\''+_bwEsc(code)+'\')">🔁 Borrow</button>';
+    }catch(e){}
+  }
+}
+(function(){
+  try{
+    new MutationObserver(function(){
+      if(!document.querySelector('.sp-hold:not([data-done])'))return;
+      clearTimeout(_spHoldTimer);_spHoldTimer=setTimeout(_markHeldParts,60);
+    }).observe(document.body,{childList:true,subtree:true});
+  }catch(e){}
+})();
 var _savingPartRequest=false;
 async function savePartRequest(addAnother){
   // Guards against a fast double-click on "Save & Add Another"/"Done" firing
@@ -10369,7 +10405,7 @@ function spareRow(s,i){
       }
     }
   }
-  return `<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;font-size:13px;background:var(--bg);border-radius:8px;padding:6px 10px;flex-wrap:wrap;"><span style="flex:1;color:var(--primary);font-weight:600;">${s.code||'-'}${isCons?' <span style="font-size:9px;font-weight:700;color:#b45309;background:#fef3c7;padding:1px 4px;border-radius:4px;">CONS</span>':''}</span><span style="flex:2;">${s.name}</span><span style="flex:0.5;">×${s.qty}</span><span style="flex:0.7;text-align:center;color:#7c3aed;font-size:11px;">GST ${gp}%</span>${stockBadge}<span style="flex:1;text-align:right;"><b>${priceHtml}</b></span><button class="btn-icon" onclick="removeSpare(${i})" style="color:var(--danger);">✕</button></div>`;
+  return `<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;font-size:13px;background:var(--bg);border-radius:8px;padding:6px 10px;flex-wrap:wrap;"><span style="flex:1;color:var(--primary);font-weight:600;">${s.code||'-'}${isCons?' <span style="font-size:9px;font-weight:700;color:#b45309;background:#fef3c7;padding:1px 4px;border-radius:4px;">CONS</span>':''}</span><span style="flex:2;">${s.name}</span><span style="flex:0.5;">×${s.qty}</span><span style="flex:0.7;text-align:center;color:#7c3aed;font-size:11px;">GST ${gp}%</span>${stockBadge}<span class="sp-hold" data-code="${String(s.code||'').replace(/"/g,'')}" data-need="${s.qty||1}"></span><span style="flex:1;text-align:right;"><b>${priceHtml}</b></span><button class="btn-icon" onclick="removeSpare(${i})" style="color:var(--danger);">✕</button></div>`;
 }
 function removeSpare(i){currentSpares.splice(i,1);document.getElementById('spares-list').innerHTML=currentSpares.map((s,i)=>spareRow(s,i)).join('');refreshEstimateTotal();}
 function refreshEstimateTotal(){
