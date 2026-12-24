@@ -9889,7 +9889,7 @@ async function _openTicketsForClaims(){
   const c=window._claimCache;
   if(c&&c.data&&Date.now()-c.at<30000)return c.data;
   if(c&&c.promise)return c.promise;
-  const p=sb('tickets','GET',null,`?status=not.in.${_prExcl()}&select=id,spares,created_at,service_type,assigned_name&order=created_at.asc`)
+  const p=sb('tickets','GET',null,`?status=not.in.${_prExcl()}&select=id,spares,created_at,service_type,assigned_name,status&order=created_at.asc`)
     .then(function(d){window._claimCache={data:d,at:Date.now()};return d;})
     .catch(function(e){console.warn('claims query failed:',e&&e.message);window._claimCache=null;return[];});
   window._claimCache={promise:p,at:Date.now()};
@@ -9904,22 +9904,42 @@ async function getPartClaims(code){
   for(const t of openTickets){
     for(const s of (t.spares||[])){
       if(s.code&&(s.code||'').toUpperCase()===(code||'').toUpperCase()&&!s.stock_deducted){
-        // Part lent to another still-open call ("Borrow Part") no longer counts as this call's claim.
-        const _lent=(s.lent||[]).filter(function(l){return _openIds[l.t];}).reduce(function(a,l){return a+(l.q||0);},0);
-        const _effQty=Math.max(0,(s.qty||1)-_lent);
-        if(_effQty<=0)continue;
-        // An On Site call whose part is already sitting in ITS engineer's bag will
-        // be served from that bag — it must not also reserve (and so hide) company
-        // stock that another waiting call needs.
+        // On Site call whose part already sits in ITS engineer's bag is served from that bag — no company-stock claim.
         if(t.service_type==='On Site'&&t.assigned_name){
           if(_bagCache[t.assigned_name]===undefined)_bagCache[t.assigned_name]=await getBagQtyByCode(t.assigned_name,code);
-          if(_bagCache[t.assigned_name]>=_effQty){_bagCache[t.assigned_name]-=_effQty;continue;}
+          if(_bagCache[t.assigned_name]>=(s.qty||1)){_bagCache[t.assigned_name]-=(s.qty||1);continue;}
         }
-        claims.push({ticketId:t.id,ticketLabel:t.id,qty:_effQty});
+        // "Borrow Part": units of this claim already handed to another still-open call. The claim stays at its
+        // FULL size for everybody else (so the part still on its way is not taken by a third call), but the
+        // borrower itself must not see those units as blocked — see _claimOthers().
+        const lent={};
+        (s.lent||[]).forEach(function(l){if(_openIds[l.t])lent[l.t]=(lent[l.t]||0)+(l.q||0);});
+        claims.push({ticketId:t.id,ticketLabel:t.id,qty:s.qty||1,lent:lent,status:t.status,created_at:t.created_at});
       }
     }
   }
+  const _cr={};openTickets.forEach(function(x){_cr[x.id]=x.created_at;});claims._cr=_cr;
   return claims; // oldest ticket's claim first — first come, first priority
+}
+// Claims that really block ticket `forId`, with the size they block:
+//  - a call that is still only WAITING (Pending Parts / Engineer Stock / Customer Approval) blocks only calls that are
+//    NEWER than itself (first come, first served) — so two waiting calls can never block each other for ever;
+//  - a call that is already ready / in progress holds its part for sure and blocks everybody;
+//  - units that were lent ("Borrow Part") to forId are not blocked for forId.
+var _WAIT_ST=['Pending Parts','Pending Engineer Stock','Pending Customer Approval'];
+function _blockingClaims(claims,forId){
+  const cr=(claims&&claims._cr)||{};const mine=cr[forId];
+  return claims.filter(function(c){
+    if(c.ticketId===forId)return false;
+    if(_WAIT_ST.indexOf(c.status)>-1&&mine&&c.created_at&&String(c.created_at)>String(mine))return false; // newer waiting call
+    return true;
+  }).map(function(c){return {ticketId:c.ticketId,qty:Math.max(0,c.qty-((c.lent&&c.lent[forId])||0)),status:c.status};}).filter(function(c){return c.qty>0;});
+}
+function _claimOthers(claims,forId){
+  return _blockingClaims(claims,forId).reduce(function(a,c){return a+c.qty;},0);
+}
+function _lentToMe(claims,forId){
+  return claims.reduce(function(a,c){return a+((c.lent&&c.lent[forId])||0);},0);
 }
 // companyQty = raw inventory.qty_in_stock. excludeTicketId = the ticket
 // currently being evaluated, so its OWN existing claim on this part (if
@@ -9929,15 +9949,17 @@ async function getPartClaims(code){
 async function _partWhyMissing(code,need,excludeTicketId){
   try{
     const raw=await getCompanyQtyByCode(code);
-    const claims=(await getPartClaims(code)).filter(function(c){return c.ticketId!==excludeTicketId;});
-    const rsv=claims.reduce(function(a,c){return a+c.qty;},0);
+    const allC=await getPartClaims(code);
+    const claims=allC.filter(function(c){return c.ticketId!==excludeTicketId;});
+    const rsv=_claimOthers(allC,excludeTicketId);
     return code+': need '+need+', in stock '+raw+(rsv?(', reserved by other calls '+rsv+' ('+claims.slice(0,4).map(function(c){return c.ticketId+' x'+c.qty;}).join(', ')+(claims.length>4?'...':'')+')'):'');
   }catch(e){return code+': stock check failed';}
 }
 async function getEffectivePartQty(code,companyQty,excludeTicketId){
   const claims=await getPartClaims(code);
-  const reservedByOthers=claims.filter(c=>c.ticketId!==excludeTicketId).reduce((a,c)=>a+c.qty,0);
-  return Math.max(0,(companyQty||0)-reservedByOthers);
+  const reservedByOthers=_claimOthers(claims,excludeTicketId);
+  // units explicitly handed to this call by "Borrow Part" are always its own
+  return Math.max(0,(companyQty||0)-reservedByOthers,Math.min(companyQty||0,_lentToMe(claims,excludeTicketId)));
 }
 // Same double-booking risk as company stock, but for an ENGINEER'S OWN BAG —
 // this was missing entirely until now. If an engineer is assigned 3 different
@@ -9991,9 +10013,10 @@ async function openBorrowParts(ticketId){
     for(var i=0;i<spares.length;i++){
       var s=spares[i],need=s.qty||1;
       var raw=await getCompanyQtyByCode(s.code);
-      var claims=(await getPartClaims(s.code)).filter(function(c){return c.ticketId!==t.id;});
-      var reserved=claims.reduce(function(a,c){return a+c.qty;},0);
-      var eff=Math.max(0,raw-reserved);
+      var allC=await getPartClaims(s.code);
+      var claims=_blockingClaims(allC,t.id);
+      var reserved=_claimOthers(allC,t.id);
+      var eff=Math.max(0,raw-reserved,Math.min(raw,_lentToMe(allC,t.id)));
       var r={code:s.code,name:s.name||'',need:need,raw:raw,reserved:reserved,eff:eff,claims:claims};
       claims.forEach(function(c){holderIds[c.ticketId]=1;});
       rows.push(r);
