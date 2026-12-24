@@ -3264,8 +3264,10 @@ function setupNav(){
   }catch(e){console.error('setupNav:',e);}
 }
 
-// Fujifilm cameras/lenses have no page counter and no job sheet to compulsorily attach.
-function _isFujifilmTicket(t){return !!(t&&/fuji/i.test(String(t.brand_name||'')));}
+// Only CSP *printer* calls need a job-sheet photo / page count / SE Call ID.
+// Fujifilm, Panasonic (ICP) and Godox have no page counter and no job sheet to compulsorily attach.
+// (Function name kept for the existing call sites; it now means "non-printer brand, exempt".)
+function _isFujifilmTicket(t){return !!(t&&/fuji|godox|panasonic/i.test(String(t.brand_name||'')));}
 
 // ===== CASH BOOK (WC cash register: customer collections, porter payouts, manager withdrawals) =====
 // Balance (cash in bag / carry forward) = Σ(in + opening) − Σ(out + withdraw), deleted entries ignored.
@@ -9508,7 +9510,7 @@ async function openEngUpdate(id){
     <div id="estimate-total-bar" style="display:none;background:#f0fdf4;border:1.5px solid #16a34a;border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:13px;"></div>
     <hr class="divider">
     <div class="form-group" style="background:#f0f9ff;border:1.5px solid #7dd3fc;border-radius:10px;padding:12px;margin-bottom:10px;">
-      <label style="font-weight:700;color:#0369a1;font-size:13px;">📎 Attachments ${(t.wc_type==='CSP'&&!_isFujifilmTicket(t))?'<span class="req">*</span>':''} <span style="font-size:11px;font-weight:400;color:#64748b;">— Job Sheet photo${t.wc_type==='CSP'?' farjiyat (Close mate, CSP call)':' (optional, ICP call)'}. Bija printer report vagere optional (max 2). Camera ke gallery banne chale.</span></label>
+      <label style="font-weight:700;color:#0369a1;font-size:13px;">📎 Attachments ${(t.wc_type==='CSP'&&!_isFujifilmTicket(t))?'<span class="req">*</span>':''} <span style="font-size:11px;font-weight:400;color:#64748b;">— Job Sheet photo${(t.wc_type==='CSP'&&!_isFujifilmTicket(t))?' farjiyat (Close mate, CSP call)':' (optional)'}. Bija printer report vagere optional (max 2). Camera ke gallery banne chale.</span></label>
       <button type="button" onclick="document.getElementById('js-gal-multi-input').value='';document.getElementById('js-gal-multi-input').click();" style="margin-top:8px;width:100%;background:#7c3aed;color:#fff;border:none;border-radius:6px;padding:8px;font-size:12px;font-weight:700;cursor:pointer;">📁 Select Multiple Photos at Once (Gallery)</button>
       <div id="js-attach-slots" style="margin-top:8px;"></div>
       <input type="file" id="js-cam-input" accept="image/*" capture="environment" style="display:none;" onchange="onJsPhotoPick(this)">
