@@ -7018,7 +7018,7 @@ async function saveCall(){
         window._fromWalkInId=null;
       }
     }
-    closeModal('modal-call');if(currentPage==='walk-in')renderWalkIn();else if(currentPage==='tickets')renderTickets();else if(currentPage==='pending-list')renderPendingList();else renderDashboard();
+    closeModal('modal-call');if(currentPage==='walk-in')renderWalkIn();else if(currentPage==='tickets')renderTickets();else if(currentPage==='pending-list')renderPendingList();else _rerenderPage();
   }catch(e){alert('Error: '+e.message);}finally{
     _savingCall=false;
     if(_saveBtn){_saveBtn.disabled=false;_saveBtn.textContent='💾 Save Call';}
@@ -7080,7 +7080,7 @@ async function openAdminEdit(id){
   if(remark===null)return;
   const tl=await _freshTimeline(id,t);
   sb('tickets','PATCH',{remarks:remark,timeline:[...tl,{action:'Admin Remark Added',by:currentUser.name,at:new Date().toISOString(),note:remark}],updated_at:new Date().toISOString()},`?id=eq.${id}`)
-    .then(()=>{if(currentPage==='tickets')renderTickets();else renderDashboard();})
+    .then(()=>{_rerenderPage();})
     .catch(e=>alert('Error: '+e.message));
 }
 async function resetExpiredSeqs(){
@@ -7719,7 +7719,7 @@ async function managerRemoveSpare(ticketId,idx){
     await sb('tickets','PATCH',{spares:newSpares,timeline:tl,updated_at:new Date().toISOString()},`?id=eq.${ticketId}`);
     checkPendingPartsAuto();
     viewTicket(ticketId);
-    if(currentPage==='tickets')renderTickets();else renderDashboard();
+    _rerenderPage();
   }catch(e){alert('Error: '+e.message);}
 }
 async function managerEditSpare(ticketId,idx){
@@ -7757,7 +7757,7 @@ async function managerEditSpare(ticketId,idx){
     await sb('tickets','PATCH',{spares:newSpares,timeline:tl,updated_at:new Date().toISOString()},`?id=eq.${ticketId}`);
     checkPendingPartsAuto();
     viewTicket(ticketId);
-    if(currentPage==='tickets')renderTickets();else renderDashboard();
+    _rerenderPage();
   }catch(e){alert('Error: '+e.message);}
 }
 
@@ -7807,7 +7807,7 @@ async function saveFollowUp(id){
     }
     document.getElementById('modal-followup')?.remove();
     viewTicket(id);
-    if(currentPage==='tickets')renderTickets();else if(currentPage==='pending-list')renderPendingList();else renderDashboard();
+    if(currentPage==='tickets')renderTickets();else if(currentPage==='pending-list')renderPendingList();else _rerenderPage();
   }catch(e){alert('Error: '+e.message);}
 }
 async function clearFollowUp(id){
@@ -7819,7 +7819,7 @@ async function clearFollowUp(id){
     var tl=[...(await _freshTimeline(id,t)),{action:'Follow-Up Done',by:currentUser.name,at:new Date().toISOString(),note:remark.trim()}];
     await sb('tickets','PATCH',{followup_active:false,timeline:tl,updated_at:new Date().toISOString()},'?id=eq.'+encodeURIComponent(id));
     viewTicket(id);
-    if(currentPage==='tickets')renderTickets();else if(currentPage==='pending-list')renderPendingList();else if(currentPage==='followups')renderFollowUps();else renderDashboard();
+    if(currentPage==='tickets')renderTickets();else if(currentPage==='pending-list')renderPendingList();else if(currentPage==='followups')renderFollowUps();else _rerenderPage();
   }catch(e){alert('Error: '+e.message);}
 }
 async function renderFollowUps(){
@@ -8181,7 +8181,7 @@ async function voidWarranty(id){
   await sb('tickets','PATCH',patchData,`?id=eq.${id}`);
   closeModal('modal-ticket');
   if(hasUnapprovedExisting){alert('⚠️ This call already had part(s) fitted as free warranty — since it\'s now Out of Coverage, those parts need customer approval. Call moved to Pending Customer Approval.');}
-  if(currentPage==='tickets')renderTickets();else renderDashboard();
+  _rerenderPage();
 }
 // CSP Non-Warranty On Site calls sit in "Pending Visit Charge Approval" until
 // WC/Admin/Manager confirms on the phone that the customer actually agreed
@@ -8213,7 +8213,7 @@ async function approveVisitCharge(id){
   const tl=[...(await _freshTimeline(id,t)),{action:'Visit Charges Approved',by:currentUser.name,at:new Date().toISOString(),note:'Customer agreed to visit/service charge on call — moved to '+newStatus+'.'}];
   await sb('tickets','PATCH',{status:newStatus,timeline:tl,updated_at:new Date().toISOString()},`?id=eq.${id}`);
   closeModal('modal-ticket');
-  if(currentPage==='tickets')renderTickets();else if(currentPage==='my-calls')renderMyCalls();else renderDashboard();
+  if(currentPage==='tickets')renderTickets();else if(currentPage==='my-calls')renderMyCalls();else _rerenderPage();
 }
 async function rejectVisitCharge(id){
   const reason=prompt('❌ Visit Charges Rejected — reason (optional):')||'';
@@ -8224,7 +8224,7 @@ async function rejectVisitCharge(id){
   await sb('tickets','PATCH',{status:'Customer Reject',service_charges:0,final_charges:0,timeline:tl,updated_at:new Date().toISOString()},`?id=eq.${id}`);
   checkPendingPartsAuto();
   closeModal('modal-ticket');
-  if(currentPage==='tickets')renderTickets();else if(currentPage==='my-calls')renderMyCalls();else renderDashboard();
+  if(currentPage==='tickets')renderTickets();else if(currentPage==='my-calls')renderMyCalls();else _rerenderPage();
 }
 // A WC/Engineer's Call Cancel request sits in t.pending_cancel until Admin/
 // Manager decides. Approve makes it permanent (same as today's immediate
@@ -8241,7 +8241,7 @@ async function approveCancelRequest(id){
   await sb('tickets','PATCH',{status:'Call Cancel',pending_cancel:null,last_status_by:currentUser.name,timeline:tl,updated_at:new Date().toISOString()},`?id=eq.${id}`);
   checkPendingPartsAuto();
   closeModal('modal-ticket');
-  if(currentPage==='tickets')renderTickets();else if(currentPage==='my-calls'||currentPage==='dashboard')loadMyApprovalsWidget();else renderDashboard();
+  if(currentPage==='tickets')renderTickets();else if(currentPage==='my-calls'||currentPage==='dashboard')loadMyApprovalsWidget();else _rerenderPage();
 }
 function rejectCancelRequest(id){
   var ex=document.getElementById('cancel-reject-modal');if(ex)ex.remove();
@@ -8281,7 +8281,7 @@ async function _doRejectCancel(id,choice){
   patch.timeline=tl;
   await sb('tickets','PATCH',patch,`?id=eq.${id}`);
   closeModal('modal-ticket');
-  if(currentPage==='tickets')renderTickets();else if(currentPage==='my-calls'||currentPage==='dashboard')loadMyApprovalsWidget();else renderDashboard();
+  if(currentPage==='tickets')renderTickets();else if(currentPage==='my-calls'||currentPage==='dashboard')loadMyApprovalsWidget();else _rerenderPage();
 }
 async function quickStatusChange(id,status){
   if(!status)return;
@@ -8318,7 +8318,7 @@ async function quickStatusChange(id,status){
       }
       tgNotifyAll('🚫 <b>Cancel Request — Approval Needed</b>\nTicket: '+id+'\nCustomer: '+(t.cname||'')+'\nRequested by: '+currentUser.name+' ('+(currentUser.role_type==='work_controller'?'WC':currentUser.role)+')\nReason: '+reason.trim()+'\n\nOpen the ticket in All Tickets — look for the 🚫 Cancel Pending tag — to Approve or Reject.');
       closeModal('modal-ticket');
-      if(currentPage==='tickets')renderTickets();else renderDashboard();
+      _rerenderPage();
       alert('✅ Cancel request sent — waiting for Admin/Manager approval. Call stays active until decided.');
       return;
     }
@@ -8329,7 +8329,7 @@ async function quickStatusChange(id,status){
     // move forward with it.
     checkPendingPartsAuto();
     closeModal('modal-ticket');
-    if(currentPage==='tickets')renderTickets();else renderDashboard();
+    _rerenderPage();
     return;
   }
   // Carry-In Non-Warranty device handover: bill & collect payment at the
@@ -8389,7 +8389,7 @@ async function quickStatusChange(id,status){
       }catch(_ce){}
       currentSpares=[];
       closeModal('modal-ticket');
-      if(currentPage==='tickets')renderTickets();else renderDashboard();
+      _rerenderPage();
     });
     return;
   }
@@ -8410,7 +8410,7 @@ async function quickStatusChange(id,status){
   const tl=[...(await _freshTimeline(id,t)),{action:'Status → '+status,by:currentUser.name,at:new Date().toISOString(),note}];
   await sb('tickets','PATCH',{status,last_status_by:currentUser.name,timeline:tl,updated_at:new Date().toISOString()},`?id=eq.${id}`);
   closeModal('modal-ticket');
-  if(currentPage==='tickets')renderTickets();else renderDashboard();
+  _rerenderPage();
 }
 
 // ===== Delivery: ask for SE Call ID (if missing) + WhatsApp thank-you with Google review link =====
@@ -8931,7 +8931,7 @@ async function doForceStatusChange(id,newStatus){
     }).catch(()=>{});
   }catch(ex){}
   closeModal('modal-ticket');
-  if(currentPage==='tickets')renderTickets();else renderDashboard();
+  _rerenderPage();
 }
 async function quickEngChange(id,val){
   if(!val)return;const[eId,eName]=val.split('|');
@@ -8944,7 +8944,7 @@ async function quickEngChange(id,val){
   var _reassign=_prevEng&&_prevEng!==eName?'♻️ Reassigned (was: '+_prevEng+')':'🆕 New Assignment';
   tgNotifyAll('📋 <b>Ticket '+_reassign+'</b>\n🎫 #'+id+'\n👤 '+(t?.cname||'')+' | 📱 '+(t?.mobile||'')+'\n📍 '+(t?.city||'')+'\n🔧 '+(t?.model||'')+' | S/N: '+(t?.serial||'—')+'\n❗ '+(t?.problem||'')+'\n👷 Assigned to: '+eName);
   if(eId)tgNotifyEngineer(eId,'📋 <b>Ticket Assigned to You</b>\n🎫 #'+id+'\n👤 '+(t?.cname||'')+' | 📱 '+(t?.mobile||'')+'\n📍 '+(t?.city||'')+'\n🔧 '+(t?.model||'')+' | S/N: '+(t?.serial||'—')+'\n❗ '+(t?.problem||''));
-  closeModal('modal-ticket');if(currentPage==='tickets')renderTickets();else renderDashboard();
+  closeModal('modal-ticket');_rerenderPage();
   // Ask which date to add this call to route plan
   showAllocateDateModal(id,eId,eName);
 }
@@ -8997,7 +8997,7 @@ async function removeApprovalPart(idx){
   if(spares.length===0){
     alert('✅ All parts removed. Call is back to In Progress — Engineer will close it.');
     closeModal('modal-approval');
-    if(currentPage==='tickets')renderTickets();else renderDashboard();
+    _rerenderPage();
   }else{
     // Update parts list in-place without reopening modal
     const partsListEl=document.getElementById('estimate-parts-list');
@@ -9221,7 +9221,7 @@ async function processApproval(decision){
       await sb('tickets','PATCH',{status:autoStatus,spares:approvedSpares,timeline:tl2,updated_at:new Date().toISOString()},`?id=eq.${approvalTicketId}`);
 
       closeModal('modal-approval');
-      if(currentPage==='tickets')renderTickets();else renderDashboard();
+      _rerenderPage();
       alert('✅ Approved! Final: Rs'+finalAmount.toFixed(0)+' | Status: '+autoStatus);
     }else{
       // Save inspection charges as final amount
@@ -9244,7 +9244,7 @@ async function processApproval(decision){
       try{await sb('tickets','PATCH',_rjPatch,`?id=eq.${approvalTicketId}`);}
       catch(pe){var _m=String(pe&&pe.message||'');if(_rjPatch.payment_splits&&_m.indexOf('payment_splits')!==-1){delete _rjPatch.payment_splits;await sb('tickets','PATCH',_rjPatch,`?id=eq.${approvalTicketId}`);}else throw pe;}
       closeModal('modal-approval');
-      if(currentPage==='tickets')renderTickets();else renderDashboard();
+      _rerenderPage();
       alert('❌ Rejected! Inspection Charges: ₹'+inspCharges+' saved as final.');
       if(_rjSr){var _rjId=approvalTicketId;setTimeout(function(){_csAfterSave(_rjId);},400);}
     }
@@ -9584,7 +9584,7 @@ async function submitWarrantyClaim(){
     }).catch(()=>{});
     closeModal('modal-warranty-claim');
     closeModal('modal-eng-update');
-    if(currentPage==='my-calls')renderMyCalls();else renderDashboard();
+    if(currentPage==='my-calls')renderMyCalls();else _rerenderPage();
     showToastWI('✅ Warranty claim submitted — WC/Admin will review and approve.');
   }catch(e){alert('Error: '+e.message);}
 }
@@ -9758,7 +9758,7 @@ async function savePartRequestBatch(){
   }
   window._prStaged=[];
   closeModal('modal-part-req');closeModal('modal-eng-update');
-  if(currentPage==='my-calls')renderMyCalls();else renderDashboard();
+  if(currentPage==='my-calls')renderMyCalls();else _rerenderPage();
   var st=worst||lastSt;
   var msg=st==='Pending Engineer Stock'?'Parts indented. Company has stock — ask admin to issue to the bag, then close the call.':st==='Pending Parts'?'Parts indented. Some part is not in stock anywhere — waiting for order.'+note:'✅ '+done+' part(s) requested! Status → '+st;
   if(failed.length)msg+='\n\n⚠️ Failed: '+failed.join(', ')+' — please add again.';
@@ -10164,7 +10164,7 @@ async function _savePartRequestInner(addAnother){
     alert('✅ Part added! Add another or click Done.');
   }else{
     closeModal('modal-part-req');closeModal('modal-eng-update');
-    if(currentPage==='my-calls')renderMyCalls();else renderDashboard();
+    if(currentPage==='my-calls')renderMyCalls();else _rerenderPage();
     const statusMsg=newStatus==='Pending Engineer Stock'?'Part indented. Company has stock — ask admin to issue to your bag, then close the call.':newStatus==='Pending Parts'?('Part indented. Part not in stock anywhere — waiting for order.'+_bagReservedNote):'Parts requested! Status → '+newStatus;
     alert(statusMsg);
   }
@@ -10299,7 +10299,7 @@ async function saveEngUpdate(){
       await sb('tickets','PATCH',{pending_cancel:pc,timeline:tl,updated_at:new Date().toISOString()},`?id=eq.${id}`);
       tgNotifyAll('🚫 <b>Cancel Request — Approval Needed</b>\nTicket: '+id+'\nCustomer: '+(t.cname||'')+'\nRequested by: '+currentUser.name+' (Engineer)\nReason: '+workDone+'\n\nOpen the ticket in All Tickets — look for the 🚫 Cancel Pending tag — to Approve or Reject.');
       closeModal('modal-eng-update');
-      if(currentPage==='my-calls')renderMyCalls();else renderDashboard();
+      if(currentPage==='my-calls')renderMyCalls();else _rerenderPage();
       alert('✅ Cancel request sent — waiting for Admin/Manager approval. Call stays in your list until decided.');
     }catch(e){alert('❌ Could not send cancel request: '+e.message+'\n\nIf this mentions "pending_cancel", the database is missing that column — run the setup SQL for it, then try again.');}
     return;
@@ -10317,8 +10317,9 @@ async function saveEngUpdate(){
         if(mscCenter){
           try{await sb('auto_msc_dispatch','POST',{ticket_id:id,msc_name:mscCenter,dispatched_by:currentUser.name,created_at:new Date().toISOString(),updated_at:new Date().toISOString()});}catch(e2){}
         }
+        await _mscStopWork(id);
         closeModal('modal-eng-update');
-        if(currentPage==='my-calls')renderMyCalls();else renderDashboard();
+        if(currentPage==='my-calls')renderMyCalls();else _rerenderPage();
         alert('✅ Marked as Sent to MSC.'+(mscCenter?'\nMSC: '+mscCenter:'')+'\nWC will add courier & docket details.');
       }catch(e){alert('Error: '+e.message);}
       return;
@@ -10334,8 +10335,9 @@ async function saveEngUpdate(){
       await sb('auto_msc_dispatch','POST',{ticket_id:id,msc_name:mscName,dispatch_date:mscDate,courier_name:mscCourier,docket_no:mscDocket,dispatched_by:currentUser.name,created_at:new Date().toISOString(),updated_at:new Date().toISOString()});
       const tl=[...(t.timeline||[]),{action:'Sent to MSC',by:currentUser.name,at:new Date().toISOString(),note:`MSC: ${mscName} | Date: ${mscDate} | Courier: ${mscCourier||'N/A'} | Docket: ${mscDocket}`}];
       await sb('tickets','PATCH',{status:'Sent to MSC',work_done:document.getElementById('upd-work')?.value||t.work_done||'',eng_remarks:document.getElementById('upd-remarks')?.value||'',timeline:tl,updated_at:new Date().toISOString()},`?id=eq.${id}`);
+      await _mscStopWork(id);
       closeModal('modal-eng-update');
-      if(currentPage==='my-calls')renderMyCalls();else renderDashboard();
+      if(currentPage==='my-calls')renderMyCalls();else _rerenderPage();
       alert('✅ Dispatch details saved!\nMSC: '+mscName+'\nDocket: '+mscDocket);
     }catch(e){alert('Error saving MSC dispatch: '+e.message);}
     return;
@@ -10793,7 +10795,7 @@ async function _doSaveEngUpdate(data,id,tl,origStatus,currentSpares,isManualTime
       }catch(pEx){console.log('WorkLog pause-close err:',pEx);}
     }
     closeModal('modal-eng-update');currentSpares=[];
-    if(currentPage==='my-calls')renderMyCalls();else renderDashboard();
+    if(currentPage==='my-calls')renderMyCalls();else _rerenderPage();
   }catch(e){alert('Error: '+e.message);}
 }
 
@@ -10880,7 +10882,7 @@ function renderInvStockTab(){
       </div>
     </div>
     <div class="filter-bar">
-      <input type="text" id="inv-search" placeholder="Code, name, model..." oninput="filterInv()" style="flex:1;">
+      <input type="text" id="inv-search" placeholder="Search part code, name, model, brand, HSN (e.g. 70bk, gi70, pixma)..." oninput="filterInv()" style="flex:1;">
       <select id="inv-stock-f" onchange="filterInv()"><option value="">All Stock</option><option value="low">Low</option><option value="out">Out</option></select>
     </div>
     <div class="table-wrap"><table style="table-layout:fixed;width:100%;">
@@ -12266,7 +12268,12 @@ async function auditPendingRepairClaims(){
 }
 function renderInvRows(items){return items.map(i=>{const st=i.qty_in_stock<=0?'color:var(--danger);font-weight:700;':i.qty_in_stock<=i.min_stock?'color:var(--warning);font-weight:700;':'color:var(--success);font-weight:700;';const bn=allBrands.find(b=>b.id===i.brand_id)?.name||'-';const gp=i.gst_pct!=null?i.gst_pct+'%':'18%';const wQty=i.warranty_qty||0;const purQty=Math.max(0,(i.qty_in_stock||0)-wQty);const stockCell=wQty>0?`<span style="${st}">${i.qty_in_stock}</span><br><span style="font-size:10px;color:#64748b;">🛒 ${purQty} + 🏭 ${wQty}</span>`:`<span style="${st}">${i.qty_in_stock}</span>`;const dtp=i.purchase_price||0;const mrp=i.unit_price||0;const stockVal=(i.qty_in_stock||0)*dtp*(1+((i.gst_pct||0)/100));const cat=i.category||'';const catShort=cat.length>28?cat.slice(0,26)+'…':cat;const catCell=cat.length>28?`<span style="cursor:pointer;color:#6b7280;font-size:12px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escHtml(cat)}" onclick="this.style.whiteSpace=this.style.whiteSpace==='normal'?'nowrap':'normal';this.textContent=this.style.whiteSpace==='normal'?'${escHtml(cat).replace(/'/g,"\\'")}':'${escHtml(catShort).replace(/'/g,"\\'")}'">${catShort}</span>`:`<span style="color:#6b7280;font-size:12px;">${cat||'-'}</span>`;return `<tr id="inv-row-${i.id}"><td><input type="checkbox" class="inv-checkbox" value="${i.id}" onchange="updateInvSelection()"></td><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><b style="color:var(--primary);">${i.part_code||'-'}</b></td><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"><span style="cursor:pointer;color:var(--primary);font-weight:600;" onclick="openPartHistory('${i.part_code||''}','${escQ(i.item_name)}','${i.id}')" title="${escHtml(i.item_name)}">${i.item_name}</span>${i.is_consumable?' <span style="font-size:9px;font-weight:700;color:#b45309;background:#fef3c7;padding:1px 5px;border-radius:4px;">CONSUMABLE</span>':''}</td><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;">${bn}</td><td style="overflow:hidden;">${catCell}</td><td>${stockCell}</td><td>${i.min_stock}</td><td style="color:#0369a1;font-weight:600;">${dtp>0?'₹'+dtp:'-'}</td><td style="color:#065f46;font-weight:600;">₹${mrp}</td><td style="font-weight:600;color:#7c3aed;">${gp}</td><td style="font-size:12px;color:${i.hsn_code?'#374151':'#dc2626'};">${i.hsn_code||'—'}</td><td style="font-weight:600;">₹${dtp>0?stockVal.toFixed(0):((i.qty_in_stock||0)*mrp).toFixed(0)}</td><td style="white-space:nowrap;"><button class="btn-icon" onclick="openStockAdjust('${i.id}')">📦</button><button class="btn-icon" onclick="openPartHistory('${i.part_code||''}','${escQ(i.item_name)}','${i.id}')" title="IN/OUT History">📋</button><button class="btn-icon" onclick="editInv('${i.id}')">✏️</button><button class="btn-icon" onclick="deleteInv('${i.id}')" style="color:var(--danger);">🗑️</button></td></tr>`;}  ).join('')||'<tr><td colspan="13" style="text-align:center;padding:30px;color:var(--text-muted);">No parts</td></tr>';}
 function filterInv(){const q=(document.getElementById('inv-search')?.value||'').toLowerCase();const sf=document.getElementById('inv-stock-f')?.value||'';filterInventoryBy(sf,q);}
-function filterInventoryBy(sf,q){const query=q||(document.getElementById('inv-search')?.value||'').toLowerCase();const f=allInventory.filter(i=>{const mQ=!query||[(i.part_code||''),i.item_name,(i.category||''),(i.hsn_code||'')].some(v=>v.toLowerCase().includes(query));const mS=!sf||(sf==='low'&&i.qty_in_stock>0&&i.qty_in_stock<=i.min_stock)||(sf==='out'&&i.qty_in_stock<=0);return mQ&&mS;});const tb=document.getElementById('inv-tbody');if(tb)tb.innerHTML=renderInvRows(f);}
+function filterInventoryBy(sf,q){const query=q||(document.getElementById('inv-search')?.value||'').toLowerCase();
+  // free search: ignores - / . spaces and word order; every typed word must match somewhere (code, name, model, brand, HSN)
+  const _nz=function(v){return String(v||'').toLowerCase().replace(/[^a-z0-9]+/g,'');};
+  const _toks=query.split(/\s+/).map(_nz).filter(Boolean);
+  const _brN={};(allBrands||[]).forEach(function(b){_brN[b.id]=b.name;});
+  const f=allInventory.filter(i=>{let mQ=true;if(_toks.length){const hay=_nz((i.part_code||'')+' '+(i.item_name||'')+' '+(i.category||'')+' '+(i.hsn_code||'')+' '+(_brN[i.brand_id]||''));mQ=_toks.every(function(t){return hay.indexOf(t)>-1;});}const mS=!sf||(sf==='low'&&i.qty_in_stock>0&&i.qty_in_stock<=i.min_stock)||(sf==='out'&&i.qty_in_stock<=0);return mQ&&mS;});const tb=document.getElementById('inv-tbody');if(tb)tb.innerHTML=renderInvRows(f);}
 function invUpdateDtpPreview(){const dtp=parseFloat(document.getElementById('inv-purchase-price')?.value)||0;const gst=parseFloat(document.getElementById('inv-gst')?.value)||0;const total=dtp*(1+gst/100);const el=document.getElementById('inv-dtp-preview');if(el)el.textContent=dtp>0?'₹'+dtp.toFixed(0)+' + '+gst+'% = ₹'+total.toFixed(0):'—';}
 function openAddInv(){editingInvId=null;document.getElementById('inv-modal-title').textContent='Add Part';['inv-code','inv-name','inv-model-no'].forEach(id=>document.getElementById(id).value='');document.getElementById('inv-qty').value='0';document.getElementById('inv-min').value='2';document.getElementById('inv-purchase-price').value='0';document.getElementById('inv-price').value='0';document.getElementById('inv-gst').value='18';var hsnE0=document.getElementById('inv-hsn');if(hsnE0)hsnE0.value='';var consEl=document.getElementById('inv-consumable');if(consEl)consEl.checked=false;document.getElementById('inv-brand').innerHTML='<option value="">All Brands</option>'+allBrands.map(b=>`<option value="${b.id}">${b.name}</option>`).join('');invUpdateDtpPreview();openModal('modal-inventory');}
 function editInv(id){const inv=allInventory.find(i=>i.id===id);if(!inv)return;openAddInv();editingInvId=id;document.getElementById('inv-modal-title').textContent='Edit Part';document.getElementById('inv-code').value=inv.part_code||'';document.getElementById('inv-name').value=inv.item_name||'';document.getElementById('inv-model-no').value=inv.category||'';document.getElementById('inv-qty').value=inv.qty_in_stock||0;document.getElementById('inv-min').value=inv.min_stock||2;document.getElementById('inv-purchase-price').value=inv.purchase_price||0;document.getElementById('inv-price').value=inv.unit_price||0;document.getElementById('inv-gst').value=inv.gst_pct!=null?inv.gst_pct:18;var hsnE1=document.getElementById('inv-hsn');if(hsnE1)hsnE1.value=inv.hsn_code||'';var consEl2=document.getElementById('inv-consumable');if(consEl2)consEl2.checked=!!inv.is_consumable;if(inv.brand_id)document.getElementById('inv-brand').value=inv.brand_id;invUpdateDtpPreview();}
@@ -18792,7 +18799,7 @@ async function doVisitStart(ticketId){
         try{
           const olT=await sb('tickets','GET',null,'?id=eq.'+ol.ticket_id);
           const olStatus=olT&&olT[0]?olT[0].status:'';
-          if(['Closed','Customer Reject','Call Cancel','Delivered'].includes(olStatus)){
+          if(['Closed','Customer Reject','Call Cancel','Delivered','Sent to MSC'].includes(olStatus)){
             ticketClosed=true;
           } else if(['Pending Parts','Pending Customer Approval','Pending Engineer Stock','Pending Spare','Hold'].some(s=>olStatus.toLowerCase().includes(s.toLowerCase()))){
             ticketPaused=true;
@@ -18943,7 +18950,7 @@ async function doConfirmWorkHold(ticketId){
     await sb('tickets','PATCH',{timeline:tl,updated_at:now.toISOString()},'?id=eq.'+encodeURIComponent(ticketId));
     alert('Work paused ✅\nYou can now go to another call.\nCome back and tap Work Start to resume.');
     closeModal('modal-eng-update');
-    if(currentPage==='my-calls')renderMyCalls();else renderDashboard();
+    if(currentPage==='my-calls')renderMyCalls();else _rerenderPage();
   }catch(e){alert('Error: '+e.message);}
 }
 
@@ -19017,7 +19024,7 @@ async function doWorkStart(ticketId){
         try{
           const olT=(await sb('tickets','GET',null,'?id=eq.'+ol.ticket_id+'&select=status,timeline'))[0];
           const olStatus=olT?olT.status:'';
-          if(['Closed','Customer Reject','Call Cancel','Delivered'].includes(olStatus)){
+          if(['Closed','Customer Reject','Call Cancel','Delivered','Sent to MSC'].includes(olStatus)){
             ticketClosed=true;
           } else if(['Pending Parts','Pending Customer Approval','Pending Engineer Stock','Pending Spare','Hold'].some(s=>olStatus.toLowerCase().includes(s.toLowerCase()))){
             ticketPaused=true;
@@ -19134,6 +19141,14 @@ async function doWorkStart(ticketId){
 // HELPERS
 
 function closePunchOutModal(){stopPunchCamera();var el=document.getElementById("punch-out-modal");if(el)el.remove();}
+function _rerenderPage(){
+  // After an action (approve / reject / assign ...) stay on the SAME page instead of jumping to the Dashboard.
+  try{
+    if(currentPage==='tickets')return renderTickets();
+    if(!currentPage||currentPage==='dashboard')return renderDashboard();
+    return navigate(currentPage);
+  }catch(e){try{renderDashboard();}catch(e2){}}
+}
 function refreshPage(){
   // Refresh current page data without full reload
   navigate(currentPage);
@@ -32726,7 +32741,7 @@ async function markDelivered(ticketId){
     if(currentPage==='pending-list')pendingListRender();
     else if(currentPage==='my-calls')renderMyCalls();
     else if(currentPage==='tickets')renderTickets();
-    else renderDashboard();
+    else _rerenderPage();
     alert('✅ Ticket '+ticketId+' marked as Delivered.');
   }catch(e){alert('Error: '+e.message);}
 }
@@ -33441,6 +33456,15 @@ async function openDirectMSC(id){
   document.body.appendChild(ov);
   loadMSCCentersDropdown();
 }
+// When a call goes to MSC, any still-running work timer on it is stopped automatically,
+// so the engineer never has to press "Work on Hold" before starting another call.
+async function _mscStopWork(ticketId){
+  try{
+    var hhmm=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+    var open=await sb('work_logs','GET',null,'?ticket_id=eq.'+encodeURIComponent(ticketId)+'&to_time=eq.OPEN');
+    for(var i=0;i<(open||[]).length;i++){await sb('work_logs','PATCH',{to_time:hhmm},'?id=eq.'+open[i].id).catch(function(){});}
+  }catch(e){}
+}
 async function saveDirectMSC(id){
   var name=(document.getElementById('dm-name').value||'').trim();
   var date=document.getElementById('dm-date').value||'';
@@ -33576,7 +33600,7 @@ async function saveMSCReceived(ticketId){
     var tl=[...(t.timeline||[]),{action:'Received from MSC',by:currentUser.name,at:new Date().toISOString(),note:'Received Date: '+receivedDate+' — Ready for delivery'}];
     await sb('tickets','PATCH',{status:'Pending for Delivery',timeline:tl,updated_at:new Date().toISOString()},'?id=eq.'+ticketId);
     closeModal('modal-eng-update');
-    if(currentPage==='my-calls')renderMyCalls();else renderDashboard();
+    if(currentPage==='my-calls')renderMyCalls();else _rerenderPage();
     alert('✅ Received from MSC! Ticket moved to Pending for Delivery.');
   }catch(e){alert('Error: '+e.message);}
 }
