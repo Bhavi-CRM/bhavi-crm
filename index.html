@@ -6386,7 +6386,7 @@ async function renderMyCalls(){
                     ${t.problem?`<div style="font-size:12px;font-weight:700;color:#b45309;margin-top:2px;">🔧 ${t.problem}</div>`:''}
                     ${t.remarks?`<div onclick="event.stopPropagation();showRemarkHistory('${t.id}')" style="cursor:pointer;font-size:11px;font-weight:700;color:#92400e;background:#fef3c7;border-radius:6px;padding:3px 8px;margin-top:4px;" title="Click to see remark history">📝 WC Remark: ${t.remarks}</div>`:''}
                   </div>
-                  <div style="flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;gap:5px;">${statusBadge(t.status)}${t.status==='Pending Customer Approval'?`<button class="btn btn-outline btn-sm" style="border-color:#7c3aed;color:#7c3aed;padding:3px 9px;font-size:11px;" onclick="event.stopPropagation();openQuotation('${t.id}')">📄 Quotation</button>`:''}</div>
+                  <div style="flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;gap:5px;">${statusBadge(t.status)}${t.status==='Pending Customer Approval'?`<button class="btn btn-outline btn-sm" style="border-color:#7c3aed;color:#7c3aed;padding:3px 9px;font-size:11px;" onclick="event.stopPropagation();openQuotation('${t.id}')">📄 Quotation</button>`:''}${['Pending Parts','Pending Engineer Stock'].includes(t.status)?`<button class="btn btn-outline btn-sm" style="border-color:#7c3aed;color:#7c3aed;padding:3px 9px;font-size:11px;" onclick="event.stopPropagation();openBorrowParts('${t.id}')">🔁 Borrow Part</button>`:''}</div>
                 </div>
                 <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;font-size:12px;color:var(--text-muted);margin-bottom:10px;">
                   <div>📱 <b style="color:var(--text);">${t.model||'-'}</b></div>
@@ -7568,6 +7568,7 @@ async function viewTicket(id,autoPrint=false){
         <option value="">${t.assigned_name?'Reassign':'Assign'} Engineer...</option>${(allEngineers&&allEngineers.length?allEngineers:[]).map(e=>`<option value="${e.eng_id}|${e.name}">${e.name}</option>`).join('')}
       </select>
       ${isAdminOrWC&&!isClosed?`<button class="btn btn-sm" onclick="closeModal('modal-ticket');openPartRequest('${t.id}','${t.call_type}','${t.service_type}')" style="background:#0d9488;color:#fff;border:none;">📦 Request Part</button>`:''}
+      ${isAdminOrWC&&['Pending Parts','Pending Engineer Stock'].includes(t.status)?`<button class="btn btn-sm" onclick="closeModal('modal-ticket');openBorrowParts('${t.id}')" style="background:#7c3aed;color:#fff;border:none;">🔁 Borrow Part</button>`:''}
       ${isAdminOrWC&&!isClosed&&(t.service_type||'').toLowerCase().includes('carry')&&['Pending Customer Arrival','Pending Allocation','Assigned','In Progress','Pending Repair Carry In','Pending Parts','Pending Engineer Stock','Pending Customer Approval'].includes(t.status)?`<button class="btn btn-sm" onclick="openDirectMSC('${t.id}')" style="background:#7c3aed;color:#fff;border:none;">📦 Send to MSC (Direct)</button>`:''}
       ${!isClosed?`<button class="btn btn-outline btn-sm" onclick="closeModal('modal-ticket');openAdminEdit('${t.id}')">📝 Add Remark</button>`:''}
       ${isWarranty&&t.warranty_coverage!=='Out of Coverage'?`<button class="btn btn-danger btn-sm" onclick="voidWarranty('${t.id}')">⚠️ Void Warranty</button>`:''}
@@ -9166,7 +9167,7 @@ async function processApproval(decision){
       // Check EVERY part on the call (not only the ones in this estimate): an earlier part
       // may still be missing, and the call must not go to 'ready' with it outstanding.
       const spares=(t.spares||[]).filter(s=>s.code&&!s.stock_deducted);
-      let anyPendingEngStock=false,anyPendingNoParts=false;
+      let anyPendingEngStock=false,anyPendingNoParts=false;const _missNotes=[];
       for(const s of spares){
         try{
           // Aggregated by CODE across every inventory row sharing it — a
@@ -9185,10 +9186,10 @@ async function processApproval(decision){
               bagQty=await getEffectiveBagQty(t.assigned_name,s.code,rawBagQty,t.id);
             }
             if(bagQty<(s.qty||1)){
-              if(companyQty>=(s.qty||1))anyPendingEngStock=true;else anyPendingNoParts=true;
+              if(companyQty>=(s.qty||1))anyPendingEngStock=true;else{anyPendingNoParts=true;_missNotes.push(await _partWhyMissing(s.code,s.qty||1,t.id));}
             }
           }else{
-            if(companyQty<(s.qty||1))anyPendingNoParts=true;
+            if(companyQty<(s.qty||1)){anyPendingNoParts=true;_missNotes.push(await _partWhyMissing(s.code,s.qty||1,t.id));}
           }
         }catch(e){anyPendingNoParts=true;}
       }
@@ -9200,7 +9201,7 @@ async function processApproval(decision){
         statusNote='No parts needed';
       }else if(anyPendingNoParts){
         autoStatus='Pending Parts';
-        statusNote='Part(s) not in stock anywhere — waiting for order';
+        statusNote='Part(s) not in stock anywhere — waiting for order'+(_missNotes.length?' | '+_missNotes.join(' ; '):'');
       }else if(anyPendingEngStock){
         autoStatus='Pending Engineer Stock';
         statusNote='Part(s) in company stock — waiting to be issued to engineer';
@@ -9502,6 +9503,7 @@ async function openEngUpdate(id){
     <!-- Point 6: Part request button -->
     <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
       <button class="btn btn-outline btn-sm" onclick="openPartRequest('${t.id}','${t.call_type}','${t.service_type}')">📦 Request Part</button>
+      ${['Pending Parts','Pending Engineer Stock'].includes(t.status)?`<button class="btn btn-outline btn-sm" style="border-color:#7c3aed;color:#7c3aed;" onclick="closeModal('modal-eng-update');openBorrowParts('${t.id}')">🔁 Borrow Part</button>`:''}
     </div>
     ${showCharges?`<div class="form-grid">
       <div class="form-group"><label>Service / Labour ₹ (incl. GST)</label><input type="number" id="upd-labor" value="${t.labor||t.service_charges||0}" oninput="refreshEstimateTotal()"></div>
@@ -9835,7 +9837,7 @@ function askWarrantyOrChargeable(label){
 // already physically deducted it (baked into qty_in_stock already).
 const _PART_RESERVE_EXCLUDE='(Closed,Call Cancel,Customer Reject,Resolved By Phone,Pending for Delivery)';
 // Same list, but each status URL-encoded and quoted so spaces in names can't break the filter.
-function _prExcl(){return '('+['Closed','Call Cancel','Customer Reject','Resolved By Phone','Pending for Delivery'].map(function(x){return '"'+encodeURIComponent(x)+'"';}).join(',')+')';}
+function _prExcl(){return '('+['Closed','Call Cancel','Customer Reject','Resolved By Phone','Pending for Delivery','Delivered','Sent to MSC'].map(function(x){return '"'+encodeURIComponent(x)+'"';}).join(',')+')';}
 // A part_code can exist as MORE THAN ONE row in inventory (a duplicate
 // created by a past import, a manual re-add, etc. — part_code isn't
 // enforced unique in this schema). Every stock check used to fetch just
@@ -9859,7 +9861,12 @@ async function getInvRowsByCode(code){
   if(!code)return[];
   const c=window._invRowsCache[code];
   if(c&&Date.now()-c.at<15000)return c.p;
-  const p=sb('inventory','GET',null,`?part_code=eq.${encodeURIComponent(code)}`).catch(()=>[]);
+  const p=sb('inventory','GET',null,`?part_code=eq.${encodeURIComponent(code)}`).then(function(r){
+    if(r&&r.length)return r;
+    // not found exactly (different capital letters / stray space) — try once more ignoring case
+    var c2=String(code).trim().replace(/[%_*]/g,'');
+    return c2?sb('inventory','GET',null,`?part_code=ilike.${encodeURIComponent(c2)}`).catch(()=>[]):[];
+  }).catch(()=>[]);
   window._invRowsCache[code]={p:p,at:Date.now()};
   return p;
 }
@@ -9893,17 +9900,22 @@ async function getPartClaims(code){
   const openTickets=await _openTicketsForClaims();
   const claims=[];
   const _bagCache={};
+  const _openIds={};openTickets.forEach(function(x){_openIds[x.id]=1;});
   for(const t of openTickets){
     for(const s of (t.spares||[])){
       if(s.code&&(s.code||'').toUpperCase()===(code||'').toUpperCase()&&!s.stock_deducted){
+        // Part lent to another still-open call ("Borrow Part") no longer counts as this call's claim.
+        const _lent=(s.lent||[]).filter(function(l){return _openIds[l.t];}).reduce(function(a,l){return a+(l.q||0);},0);
+        const _effQty=Math.max(0,(s.qty||1)-_lent);
+        if(_effQty<=0)continue;
         // An On Site call whose part is already sitting in ITS engineer's bag will
         // be served from that bag — it must not also reserve (and so hide) company
         // stock that another waiting call needs.
         if(t.service_type==='On Site'&&t.assigned_name){
           if(_bagCache[t.assigned_name]===undefined)_bagCache[t.assigned_name]=await getBagQtyByCode(t.assigned_name,code);
-          if(_bagCache[t.assigned_name]>=(s.qty||1)){_bagCache[t.assigned_name]-=(s.qty||1);continue;}
+          if(_bagCache[t.assigned_name]>=_effQty){_bagCache[t.assigned_name]-=_effQty;continue;}
         }
-        claims.push({ticketId:t.id,ticketLabel:t.id,qty:s.qty||1});
+        claims.push({ticketId:t.id,ticketLabel:t.id,qty:_effQty});
       }
     }
   }
@@ -9912,6 +9924,16 @@ async function getPartClaims(code){
 // companyQty = raw inventory.qty_in_stock. excludeTicketId = the ticket
 // currently being evaluated, so its OWN existing claim on this part (if
 // any) doesn't count against itself.
+// Plain-words reason why a part counted as "not available" — written into the timeline so it is
+// visible later which other call is holding the stock.
+async function _partWhyMissing(code,need,excludeTicketId){
+  try{
+    const raw=await getCompanyQtyByCode(code);
+    const claims=(await getPartClaims(code)).filter(function(c){return c.ticketId!==excludeTicketId;});
+    const rsv=claims.reduce(function(a,c){return a+c.qty;},0);
+    return code+': need '+need+', in stock '+raw+(rsv?(', reserved by other calls '+rsv+' ('+claims.slice(0,4).map(function(c){return c.ticketId+' x'+c.qty;}).join(', ')+(claims.length>4?'...':'')+')'):'');
+  }catch(e){return code+': stock check failed';}
+}
 async function getEffectivePartQty(code,companyQty,excludeTicketId){
   const claims=await getPartClaims(code);
   const reservedByOthers=claims.filter(c=>c.ticketId!==excludeTicketId).reduce((a,c)=>a+c.qty,0);
@@ -9942,6 +9964,111 @@ async function getEffectiveBagQty(engineerName,code,rawBagQty,excludeTicketId){
   const claims=await getEngBagClaims(engineerName,code);
   const reservedByOthers=claims.filter(c=>c.ticketId!==excludeTicketId).reduce((a,c)=>a+c.qty,0);
   return Math.max(0,(rawBagQty||0)-reservedByOthers);
+}
+
+// ===== BORROW PART =====================================================================
+// A part that is physically in stock but "reserved" by an older call that is still waiting for
+// OTHER parts can be handed to a newer call. Admin / Work Controller / the call's own engineer decides.
+function _bwEsc(x){return String(x==null?'':x).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function _bwCanUse(t){
+  if(!currentUser)return false;
+  if(currentUser.role==='admin'||currentUser.role==='work_controller'||currentUser.role_type==='work_controller'||window._isCspMgr)return true;
+  return !!t&&t.assigned_name&&t.assigned_name===currentUser.name;
+}
+async function openBorrowParts(ticketId){
+  var ex=document.getElementById('borrow-modal');if(ex)ex.remove();
+  var ov=document.createElement('div');ov.id='borrow-modal';ov.className='modal-overlay';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:720px;max-height:92vh;overflow-y:auto;"><div class="modal-header"><h2>🔁 Parts held by other calls</h2><button class="close-btn" onclick="document.getElementById(\'borrow-modal\').remove()">✕</button></div><div class="modal-body" id="borrow-body"><div style="padding:20px;text-align:center;color:#64748b;">Checking stock…</div></div></div>';
+  document.body.appendChild(ov);
+  var body=document.getElementById('borrow-body');
+  try{
+    window._claimCache=null;window._invRowsCache={};
+    var t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(ticketId)+'&select=id,status,service_type,assigned_name,spares,cname,model'))[0];
+    if(!t){body.innerHTML='<div style="color:#b91c1c;">Call not found.</div>';return;}
+    if(!_bwCanUse(t)){body.innerHTML='<div style="color:#b91c1c;">Only Admin, Work Controller or the assigned engineer can do this.</div>';return;}
+    var spares=(t.spares||[]).filter(function(s){return s.code&&!s.stock_deducted;});
+    var rows=[],holderIds={};
+    for(var i=0;i<spares.length;i++){
+      var s=spares[i],need=s.qty||1;
+      var raw=await getCompanyQtyByCode(s.code);
+      var claims=(await getPartClaims(s.code)).filter(function(c){return c.ticketId!==t.id;});
+      var reserved=claims.reduce(function(a,c){return a+c.qty;},0);
+      var eff=Math.max(0,raw-reserved);
+      var r={code:s.code,name:s.name||'',need:need,raw:raw,reserved:reserved,eff:eff,claims:claims};
+      claims.forEach(function(c){holderIds[c.ticketId]=1;});
+      rows.push(r);
+    }
+    var ids=Object.keys(holderIds);var info={};
+    if(ids.length){
+      var hs=await sb('tickets','GET',null,'?id=in.('+ids.map(function(x){return '"'+x+'"';}).join(',')+')&select=id,status,cname,model,spares');
+      (hs||[]).forEach(function(h){info[h.id]=h;});
+    }
+    var h='<div style="font-size:12.5px;color:#475569;margin-bottom:10px;">Call <b>'+_bwEsc(t.id)+'</b> — '+_bwEsc(t.cname||'')+' · '+_bwEsc(t.model||'')+'.<br>If a part is in stock but held for an older call that is still waiting for other parts, you can use it for this call. The older call will then wait for that part again.</div>';
+    var any=false;
+    rows.forEach(function(r){
+      var short=r.eff<r.need;
+      h+='<div style="border:1.5px solid '+(short?'#fca5a5':'#86efac')+';border-radius:10px;padding:10px 12px;margin-bottom:10px;background:'+(short?'#fff7f7':'#f0fdf4')+';">';
+      h+='<div style="font-weight:800;font-size:13px;">'+_bwEsc(r.code)+' <span style="font-weight:600;color:#64748b;">'+_bwEsc(r.name)+'</span></div>';
+      h+='<div style="font-size:12px;margin-top:3px;">Need <b>'+r.need+'</b> · In stock <b>'+r.raw+'</b> · Held by other calls <b>'+r.reserved+'</b> · Free for this call <b>'+r.eff+'</b></div>';
+      if(!short){h+='<div style="font-size:12px;color:#166534;margin-top:4px;">✅ Available — nothing to borrow.</div>';}
+      else if(r.raw<r.need-0&&r.reserved===0){h+='<div style="font-size:12px;color:#b91c1c;margin-top:4px;">❌ Not in stock at all — needs purchase / order.</div>';}
+      else{
+        var lack=r.need-r.eff;
+        if(r.raw<r.need){h+='<div style="font-size:12px;color:#b91c1c;margin-top:4px;">❌ Even without borrowing, stock ('+r.raw+') is less than needed ('+r.need+') — order needed.</div>';}
+        else r.claims.forEach(function(c){
+          var hd=info[c.ticketId]||{};
+          var lender=['Pending Parts','Pending Engineer Stock','Pending Customer Approval'].indexOf(hd.status)>-1;
+          var waiting=(hd.spares||[]).filter(function(x){return x.code&&!x.stock_deducted;}).map(function(x){return x.code+' ×'+(x.qty||1);});
+          h+='<div style="margin-top:6px;padding:8px 10px;background:#fff;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;">'
+            +'<b>'+_bwEsc(c.ticketId)+'</b> ('+_bwEsc(hd.status||'?')+') — '+_bwEsc(hd.cname||'')+' · '+_bwEsc(hd.model||'')+' · holds <b>'+c.qty+'</b><br>'
+            +'<span style="color:#64748b;">Parts on that call: '+_bwEsc(waiting.join(', ')||'—')+'</span><br>';
+          if(lender){
+            var take=Math.min(c.qty,lack);any=true;
+            h+='<button class="btn btn-sm" style="margin-top:6px;background:#0d9488;color:#fff;border:none;" onclick="doBorrowPart(\''+_bwEsc(t.id)+'\',\''+_bwEsc(r.code)+'\',\''+_bwEsc(c.ticketId)+'\','+take+')">✅ Use '+take+' for this call</button>';
+          }else{
+            h+='<span style="color:#b45309;font-weight:600;">That call is already ready for repair / in progress — cannot take its part.</span>';
+          }
+          h+='</div>';
+        });
+      }
+      h+='</div>';
+    });
+    if(!rows.length)h+='<div style="color:#64748b;">No parts with a code on this call.</div>';
+    body.innerHTML=h;
+  }catch(e){body.innerHTML='<div style="color:#b91c1c;">Could not check: '+_bwEsc(e&&e.message||e)+'</div>';}
+}
+var _bwBusy=false;
+async function doBorrowPart(ticketId,code,holderId,qty){
+  if(_bwBusy)return;
+  if(!confirm('Take '+qty+' × '+code+' from call '+holderId+' for call '+ticketId+'?\n\nThe older call ('+holderId+') will have to wait for this part again.'))return;
+  _bwBusy=true;
+  try{
+    var now=new Date().toISOString();
+    var cu=(currentUser&&currentUser.name)||'';
+    var hold=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(holderId)+'&select=id,spares,timeline,status'))[0];
+    var me=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(ticketId)+'&select=id,spares,timeline,status,assigned_name'))[0];
+    if(!hold||!me){alert('Call not found.');return;}
+    if(!_bwCanUse(me)){alert('Not allowed.');return;}
+    if(['Pending Parts','Pending Engineer Stock','Pending Customer Approval'].indexOf(hold.status)<0){alert('Call '+holderId+' is now '+hold.status+' — its part cannot be taken any more.');return;}
+    var sp=hold.spares||[];var line=null;
+    for(var i=0;i<sp.length;i++){if(sp[i].code&&String(sp[i].code).toUpperCase()===String(code).toUpperCase()&&!sp[i].stock_deducted){line=sp[i];break;}}
+    if(!line){alert('That call no longer holds this part. Re-open and check again.');return;}
+    var already=(line.lent||[]).reduce(function(a,l){return a+(l.q||0);},0);
+    var give=Math.min(qty,(line.qty||1)-already);
+    if(give<=0){alert('Nothing left to take from that call.');return;}
+    line.lent=(line.lent||[]).concat([{t:ticketId,q:give,at:now,by:cu}]);
+    var tlH=(hold.timeline||[]).concat([{action:'Part Given To Another Call',by:cu,at:now,note:code+' × '+give+' given to '+ticketId+' — this call waits for it again.'}]);
+    await sb('tickets','PATCH',{spares:sp,timeline:tlH,updated_at:now},'?id=eq.'+encodeURIComponent(holderId));
+    var tlM=(me.timeline||[]).concat([{action:'Part Taken From Another Call',by:cu,at:now,note:code+' × '+give+' taken from '+holderId+'.'}]);
+    await sb('tickets','PATCH',{timeline:tlM,updated_at:now},'?id=eq.'+encodeURIComponent(ticketId));
+    window._claimCache=null;
+    try{await checkPendingPartsAuto();}catch(e){}
+    var after=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(ticketId)+'&select=status'))[0]||{};
+    var m=document.getElementById('borrow-modal');if(m)m.remove();
+    alert('✅ Done. '+code+' × '+give+' now belongs to '+ticketId+'.\n\nCall status: '+(after.status||me.status)+(after.status===me.status?'\n(Other parts of this call are still missing, so it stays in the same status.)':''));
+    try{_rerenderPage();}catch(e){}
+  }catch(e){alert('Could not complete: '+(e&&e.message||e));}
+  finally{_bwBusy=false;}
 }
 var _savingPartRequest=false;
 async function savePartRequest(addAnother){
