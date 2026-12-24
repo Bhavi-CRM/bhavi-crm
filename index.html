@@ -685,6 +685,7 @@ tr:hover td{background:#f8fafc;}
       </div>
       <div class="form-grid" style="margin-bottom:10px;">
         <div class="form-group"><label>HSN Code</label><input type="text" id="inv-hsn" maxlength="8" inputmode="numeric" placeholder="e.g. 84439959"></div>
+        <div class="form-group"><label>Replaced by (new part code)</label><input type="text" id="inv-replaced" placeholder="Blank if this code is not replaced"><div id="inv-replaces-hint" style="font-size:11px;color:#64748b;margin-top:3px;"></div></div>
         <div class="form-group"><label>GST % on this Part</label>
           <select id="inv-gst" onchange="invUpdateDtpPreview()" style="border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13px;width:100%;outline:none;">
             <option value="0">0% (Exempt)</option>
@@ -1258,7 +1259,7 @@ async function sb(t,m='GET',b=null,q=''){
   if(m==='GET'){h['Range-Unit']='items';h['Range']='0-9999';}
   const o={method:m,headers:h};if(b)o.body=JSON.stringify(b);
   if(m!=='GET'&&t==='tickets'){window._tkCache=null;window._claimCache=null;}
-  if(m!=='GET'&&t==='inventory'){window._invRowsCache={};}
+  if(m!=='GET'&&t==='inventory'){window._invRowsCache={};window._codeLinks=null;}
   const r=await fetch(url,o);if(!r.ok){const e=await r.text();throw new Error(e);}
   const tx=await r.text();const first=tx?JSON.parse(tx):[];
   // Supabase silently caps every response at its max-rows (1000) no matter what Range we ask for,
@@ -9166,6 +9167,7 @@ async function processApproval(decision){
     if(decision==='approve'){
       // Check EVERY part on the call (not only the ones in this estimate): an earlier part
       // may still be missing, and the call must not go to 'ready' with it outstanding.
+      try{const _nm=await _normalizeSpares(t,{keepPrice:true});if(_nm.changed)t.timeline=(t.timeline||[]).concat([{action:'Part Code Replaced',by:'System',at:new Date().toISOString(),note:_nm.notes.join(' | ')}]);}catch(e){}
       const spares=(t.spares||[]).filter(s=>s.code&&!s.stock_deducted);
       let anyPendingEngStock=false,anyPendingNoParts=false;const _missNotes=[];
       for(const s of spares){
@@ -9988,6 +9990,87 @@ async function getEffectiveBagQty(engineerName,code,rawBagQty,excludeTicketId){
   return Math.max(0,(rawBagQty||0)-reservedByOthers);
 }
 
+// ===== PART CODE REPLACEMENTS (old code -> new code) ============================================
+// Canon sometimes replaces a part with a new code (CG2-6098-000 -> CG2-6098-020). Both codes keep their own
+// stock row, price (MRP/DTP) and history. Inventory > Edit Part > "Replaced by" links old -> new.
+// A call that needs one code can be served from the other code's stock (old stock is used first).
+window._codeLinks=null;
+async function _loadCodeLinks(){
+  const c=window._codeLinks;
+  if(c&&Date.now()-c.at<60000)return c.map;
+  let rows=[];
+  try{rows=await sb('inventory','GET',null,'?replaced_by=not.is.null&select=part_code,replaced_by');}catch(e){rows=[];}
+  const map={};
+  (rows||[]).forEach(function(r){if(r.part_code&&r.replaced_by)map[String(r.part_code).toUpperCase()]={from:r.part_code,to:r.replaced_by};});
+  window._codeLinks={map:map,at:Date.now()};
+  return map;
+}
+// oldest -> newest list of codes that belong together (just [code] when there is no link)
+function _chainFromMap(map,code){
+  if(!code)return [code];
+  const rev={};
+  Object.keys(map).forEach(function(k){rev[String(map[k].to).toUpperCase()]=map[k].from;});
+  let root=code,n=0;
+  while(rev[String(root).toUpperCase()]&&n++<10)root=rev[String(root).toUpperCase()];
+  const out=[root];let cur=root;n=0;
+  while(map[String(cur).toUpperCase()]&&n++<10){
+    cur=map[String(cur).toUpperCase()].to;
+    if(out.some(function(x){return String(x).toUpperCase()===String(cur).toUpperCase();}))break;
+    out.push(cur);
+  }
+  return out;
+}
+async function _chainCodes(code){return _chainFromMap(await _loadCodeLinks(),code);}
+// same, but from the already-loaded inventory list (for screens that need an instant answer)
+function _chainCodesSync(code){
+  const map={};
+  (allInventory||[]).forEach(function(r){if(r.part_code&&r.replaced_by)map[String(r.part_code).toUpperCase()]={from:r.part_code,to:r.replaced_by};});
+  return _chainFromMap(map,code);
+}
+// Which code of the chain can really serve `need` pieces now? The requested code first, then old -> new.
+async function _resolveStockCode(code,need,exId){
+  const chain=await _chainCodes(code);
+  if(chain.length<2)return null;
+  const order=[code].concat(chain.filter(function(c){return String(c).toUpperCase()!==String(code).toUpperCase();}));
+  for(const c of order){
+    const raw=await getCompanyQtyByCode(c);
+    const eff=await getEffectivePartQty(c,raw,exId);
+    if(eff>=need)return c;
+  }
+  return null;
+}
+// For a Carry In call: if a part line's own code has no free stock but its old/new twin has, switch the line to the
+// twin (code, name, price). Customer-approved prices are kept. Mutates t.spares; returns the notes.
+async function _normalizeSpares(t,opts){
+  const out={changed:false,notes:[]};
+  if(!t||!t.spares||(t.service_type||'')!=='Carry In')return out;
+  const keepPrice=!!(opts&&opts.keepPrice)||(t.timeline||[]).some(function(e){return e&&e.action==='Customer Approved Estimate';});
+  for(const s of t.spares){
+    if(!s.code||s.stock_deducted)continue;
+    const need=s.qty||1;
+    const chain=await _chainCodes(s.code);
+    if(chain.length<2)continue;
+    const raw=await getCompanyQtyByCode(s.code);
+    const eff=await getEffectivePartQty(s.code,raw,t.id);
+    if(eff>=need)continue;
+    const alt=await _resolveStockCode(s.code,need,t.id);
+    if(!alt||String(alt).toUpperCase()===String(s.code).toUpperCase())continue;
+    const r=(await getInvRowsByCode(alt))[0];
+    if(!r)continue;
+    const oldCode=s.code,oldPrice=parseFloat(s.price)||0,newPrice=parseFloat(r.unit_price)||0;
+    s.replaced_from=oldCode;s.code=r.part_code||alt;s.name=r.item_name||s.name;
+    let pn='';
+    if(keepPrice){pn=' Approved price ₹'+oldPrice+' kept (list price of new code ₹'+newPrice+').';}
+    else{s.price=newPrice;if(r.gst_pct!=null)s.gst_pct=parseFloat(r.gst_pct);if(newPrice!==oldPrice)pn=' Price ₹'+oldPrice+' → ₹'+newPrice+'.';}
+    out.changed=true;out.notes.push(oldCode+' → '+s.code+' (stock found under the other code).'+pn);
+  }
+  return out;
+}
+async function _saveNormalized(t,nm){
+  const now=new Date().toISOString();
+  t.timeline=(t.timeline||[]).concat([{action:'Part Code Replaced',by:'System',at:now,note:nm.notes.join(' | ')}]);
+  await sb('tickets','PATCH',{spares:t.spares,timeline:t.timeline,updated_at:now},'?id=eq.'+encodeURIComponent(t.id));
+}
 // ===== BORROW PART =====================================================================
 // A part that is physically in stock but "reserved" by an older call that is still waiting for
 // OTHER parts can be handed to a newer call. Admin / Work Controller / the call's own engineer decides.
@@ -10402,6 +10485,14 @@ function spareRow(s,i){
         stockBadge='<span style="font-size:9px;font-weight:700;color:#92400e;background:#fef3c7;padding:1px 5px;border-radius:4px;white-space:nowrap;">⚠ Only '+(bagQty+sq)+'</span>';
       }else{
         stockBadge='<span style="font-size:9px;font-weight:700;color:#dc2626;background:#fee2e2;padding:1px 5px;border-radius:4px;white-space:nowrap;">✗ Out of Stock</span>';
+      }
+      // old/new code twin: this code is short but its replacement / predecessor has stock
+      if(sq<need){
+        try{
+          const _tw=_chainCodesSync(s.code).filter(function(c){return String(c).toUpperCase()!==String(s.code).toUpperCase();});
+          const _hit=_tw.map(function(c){const r=allInventory.find(function(x){return String(x.part_code||'').toUpperCase()===String(c).toUpperCase();});return r&&(r.qty_in_stock||0)>=need?(c+': '+r.qty_in_stock):null;}).filter(Boolean);
+          if(_hit.length)stockBadge+=' <span style="font-size:9px;font-weight:700;color:#1d4ed8;background:#dbeafe;padding:1px 5px;border-radius:4px;white-space:nowrap;" title="Same part under another code — it will be used automatically">↔ Other code in stock — '+_hit[0]+'</span>';
+        }catch(e){}
       }
     }
   }
@@ -12335,6 +12426,7 @@ async function checkPendingPartsAuto(){
       // actual close time. Every spare with a code must be checked here,
       // regardless of requested — this status is purely about physical
       // availability, all parts must be in hand before repair can start.
+      try{const _nm=await _normalizeSpares(t);if(_nm.changed)await _saveNormalized(t,_nm);}catch(e){}
       const spares=(t.spares||[]).filter(s=>s.code);
       if(!spares.length)continue;
       // Same 3-way rule used everywhere else a stock check drives status
@@ -12463,10 +12555,24 @@ function filterInventoryBy(sf,q){const query=q||(document.getElementById('inv-se
   const _brN={};(allBrands||[]).forEach(function(b){_brN[b.id]=b.name;});
   const f=allInventory.filter(i=>{let mQ=true;if(_toks.length){const hay=_nz((i.part_code||'')+' '+(i.item_name||'')+' '+(i.category||'')+' '+(i.hsn_code||'')+' '+(_brN[i.brand_id]||''));mQ=_toks.every(function(t){return hay.indexOf(t)>-1;});}const mS=!sf||(sf==='low'&&i.qty_in_stock>0&&i.qty_in_stock<=i.min_stock)||(sf==='out'&&i.qty_in_stock<=0);return mQ&&mS;});const tb=document.getElementById('inv-tbody');if(tb)tb.innerHTML=renderInvRows(f);}
 function invUpdateDtpPreview(){const dtp=parseFloat(document.getElementById('inv-purchase-price')?.value)||0;const gst=parseFloat(document.getElementById('inv-gst')?.value)||0;const total=dtp*(1+gst/100);const el=document.getElementById('inv-dtp-preview');if(el)el.textContent=dtp>0?'₹'+dtp.toFixed(0)+' + '+gst+'% = ₹'+total.toFixed(0):'—';}
-function openAddInv(){editingInvId=null;document.getElementById('inv-modal-title').textContent='Add Part';['inv-code','inv-name','inv-model-no'].forEach(id=>document.getElementById(id).value='');document.getElementById('inv-qty').value='0';document.getElementById('inv-min').value='2';document.getElementById('inv-purchase-price').value='0';document.getElementById('inv-price').value='0';document.getElementById('inv-gst').value='18';var hsnE0=document.getElementById('inv-hsn');if(hsnE0)hsnE0.value='';var consEl=document.getElementById('inv-consumable');if(consEl)consEl.checked=false;document.getElementById('inv-brand').innerHTML='<option value="">All Brands</option>'+allBrands.map(b=>`<option value="${b.id}">${b.name}</option>`).join('');invUpdateDtpPreview();openModal('modal-inventory');}
-function editInv(id){const inv=allInventory.find(i=>i.id===id);if(!inv)return;openAddInv();editingInvId=id;document.getElementById('inv-modal-title').textContent='Edit Part';document.getElementById('inv-code').value=inv.part_code||'';document.getElementById('inv-name').value=inv.item_name||'';document.getElementById('inv-model-no').value=inv.category||'';document.getElementById('inv-qty').value=inv.qty_in_stock||0;document.getElementById('inv-min').value=inv.min_stock||2;document.getElementById('inv-purchase-price').value=inv.purchase_price||0;document.getElementById('inv-price').value=inv.unit_price||0;document.getElementById('inv-gst').value=inv.gst_pct!=null?inv.gst_pct:18;var hsnE1=document.getElementById('inv-hsn');if(hsnE1)hsnE1.value=inv.hsn_code||'';var consEl2=document.getElementById('inv-consumable');if(consEl2)consEl2.checked=!!inv.is_consumable;if(inv.brand_id)document.getElementById('inv-brand').value=inv.brand_id;invUpdateDtpPreview();}
-async function saveInventory(){const data={part_code:document.getElementById('inv-code').value.trim()||null,item_name:document.getElementById('inv-name').value.trim(),brand_id:document.getElementById('inv-brand').value||null,category:document.getElementById('inv-model-no').value.trim(),qty_in_stock:parseInt(document.getElementById('inv-qty').value)||0,min_stock:parseInt(document.getElementById('inv-min').value)||2,purchase_price:parseFloat(document.getElementById('inv-purchase-price').value)||0,unit_price:parseFloat(document.getElementById('inv-price').value)||0,gst_pct:parseFloat(document.getElementById('inv-gst').value)||0,is_consumable:document.getElementById('inv-consumable')?.checked||false,updated_at:new Date().toISOString()};var _hv=(document.getElementById('inv-hsn')?.value||'').replace(/\D/g,'');if(_hv&&(_hv.length<4||_hv.length>8)){alert('HSN code should be 4 to 8 digits.');return;}if(_hv||(editingInvId&&(allInventory.find(function(x){return x.id===editingInvId;})||{}).hsn_code))data.hsn_code=_hv||null;if(!data.item_name){alert('Enter part name');return;}try{if(editingInvId)await sb('inventory','PATCH',data,`?id=eq.${editingInvId}`);else await sb('inventory','POST',data);closeModal('modal-inventory');renderInventory();}catch(e){
+function openAddInv(){editingInvId=null;document.getElementById('inv-modal-title').textContent='Add Part';['inv-code','inv-name','inv-model-no'].forEach(id=>document.getElementById(id).value='');document.getElementById('inv-qty').value='0';document.getElementById('inv-min').value='2';document.getElementById('inv-purchase-price').value='0';document.getElementById('inv-price').value='0';document.getElementById('inv-gst').value='18';var hsnE0=document.getElementById('inv-hsn');if(hsnE0)hsnE0.value='';var rpE0=document.getElementById('inv-replaced');if(rpE0)rpE0.value='';var rpH0=document.getElementById('inv-replaces-hint');if(rpH0)rpH0.textContent='';var consEl=document.getElementById('inv-consumable');if(consEl)consEl.checked=false;document.getElementById('inv-brand').innerHTML='<option value="">All Brands</option>'+allBrands.map(b=>`<option value="${b.id}">${b.name}</option>`).join('');invUpdateDtpPreview();openModal('modal-inventory');}
+function editInv(id){const inv=allInventory.find(i=>i.id===id);if(!inv)return;openAddInv();editingInvId=id;document.getElementById('inv-modal-title').textContent='Edit Part';document.getElementById('inv-code').value=inv.part_code||'';document.getElementById('inv-name').value=inv.item_name||'';document.getElementById('inv-model-no').value=inv.category||'';document.getElementById('inv-qty').value=inv.qty_in_stock||0;document.getElementById('inv-min').value=inv.min_stock||2;document.getElementById('inv-purchase-price').value=inv.purchase_price||0;document.getElementById('inv-price').value=inv.unit_price||0;document.getElementById('inv-gst').value=inv.gst_pct!=null?inv.gst_pct:18;var hsnE1=document.getElementById('inv-hsn');if(hsnE1)hsnE1.value=inv.hsn_code||'';var rpE1=document.getElementById('inv-replaced');if(rpE1)rpE1.value=inv.replaced_by||'';var rpH1=document.getElementById('inv-replaces-hint');if(rpH1){var _frm=(allInventory||[]).filter(function(x){return x.replaced_by&&inv.part_code&&String(x.replaced_by).toUpperCase()===String(inv.part_code).toUpperCase();}).map(function(x){return x.part_code;});rpH1.textContent=_frm.length?('This code replaces: '+_frm.join(', ')):'';}var consEl2=document.getElementById('inv-consumable');if(consEl2)consEl2.checked=!!inv.is_consumable;if(inv.brand_id)document.getElementById('inv-brand').value=inv.brand_id;invUpdateDtpPreview();}
+async function saveInventory(){const data={part_code:document.getElementById('inv-code').value.trim()||null,item_name:document.getElementById('inv-name').value.trim(),brand_id:document.getElementById('inv-brand').value||null,category:document.getElementById('inv-model-no').value.trim(),qty_in_stock:parseInt(document.getElementById('inv-qty').value)||0,min_stock:parseInt(document.getElementById('inv-min').value)||2,purchase_price:parseFloat(document.getElementById('inv-purchase-price').value)||0,unit_price:parseFloat(document.getElementById('inv-price').value)||0,gst_pct:parseFloat(document.getElementById('inv-gst').value)||0,is_consumable:document.getElementById('inv-consumable')?.checked||false,updated_at:new Date().toISOString()};var _hv=(document.getElementById('inv-hsn')?.value||'').replace(/\D/g,'');if(_hv&&(_hv.length<4||_hv.length>8)){alert('HSN code should be 4 to 8 digits.');return;}if(_hv||(editingInvId&&(allInventory.find(function(x){return x.id===editingInvId;})||{}).hsn_code))data.hsn_code=_hv||null;var _rv=(document.getElementById('inv-replaced')?.value||'').trim();
+  if(_rv){
+    var _tgt=(allInventory||[]).find(function(x){return String(x.part_code||'').toUpperCase()===_rv.toUpperCase();});
+    if(!_tgt){alert('The new part code "'+_rv+'" is not in Inventory yet. Add that part first (or leave this blank).');return;}
+    if(String(_tgt.part_code).toUpperCase()===String(data.part_code||'').toUpperCase()){alert('A part cannot replace itself.');return;}
+    var _lk={};(allInventory||[]).forEach(function(x){if(x.replaced_by&&x.part_code)_lk[String(x.part_code).toUpperCase()]=String(x.replaced_by).toUpperCase();});
+    _lk[String(data.part_code||'').toUpperCase()]=String(_tgt.part_code).toUpperCase();
+    var _cur=String(_tgt.part_code).toUpperCase(),_g=0;while(_lk[_cur]&&_g++<12){_cur=_lk[_cur];if(_cur===String(data.part_code||'').toUpperCase()){alert('This link would make a loop (A → B → A). Please check the codes.');return;}}
+    data.replaced_by=_tgt.part_code;
+  }else if(editingInvId&&(allInventory.find(function(x){return x.id===editingInvId;})||{}).replaced_by){data.replaced_by=null;}
+  if(!data.item_name){alert('Enter part name');return;}try{if(editingInvId)await sb('inventory','PATCH',data,`?id=eq.${editingInvId}`);else await sb('inventory','POST',data);closeModal('modal-inventory');renderInventory();}catch(e){
   // is_consumable column not added yet — save the rest, don't brick the form.
+  if(String(e.message||'').indexOf('replaced_by')!==-1){
+    delete data.replaced_by;
+    try{if(editingInvId)await sb('inventory','PATCH',data,`?id=eq.${editingInvId}`);else await sb('inventory','POST',data);closeModal('modal-inventory');alert('Saved, but the "Replaced by" link was NOT stored — run the replaced_by SQL first.');renderInventory();return;}catch(e4){alert('Error: '+e4.message);return;}
+  }
   if(String(e.message||'').indexOf('hsn_code')!==-1){
     delete data.hsn_code;
     try{if(editingInvId)await sb('inventory','PATCH',data,`?id=eq.${editingInvId}`);else await sb('inventory','POST',data);closeModal('modal-inventory');alert('Saved, but HSN not stored — run the hsn_code SQL first.');renderInventory();return;}catch(e3){alert('Error: '+e3.message);return;}
@@ -15723,7 +15829,8 @@ function _deductTicketParts(id){
   return p;
 }
 async function _deductTicketPartsInner(id){
-  const freshT=(await sb('tickets','GET',null,`?id=eq.${id}`))[0];
+  let freshT=(await sb('tickets','GET',null,`?id=eq.${id}`))[0];
+  try{const _nm=await _normalizeSpares(freshT);if(_nm.changed){await _saveNormalized(freshT,_nm);freshT=(await sb('tickets','GET',null,`?id=eq.${id}`))[0];}}catch(e){}
   const sparesToDeduct=(freshT?.spares||[]).filter(s=>s.code&&!s.stock_deducted);
   if(!sparesToDeduct.length)return freshT;
   // A call whose warranty was voided (Out of Coverage) keeps its ORIGINAL
