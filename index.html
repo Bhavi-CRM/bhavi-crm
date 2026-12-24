@@ -9271,10 +9271,12 @@ function _wsIsPauseAction(a){
 }
 // ENG UPDATE - Points 4, 6, 7, 8
 async function openEngUpdate(id){
+  // ticket and (if not loaded yet) the inventory list are fetched together instead of one after the other
+  const _invP=(!allInventory||!allInventory.length)?sbAll('inventory','?order=item_name').catch(function(){return[];}):null;
   const t=(await sb('tickets','GET',null,`?id=eq.${id}`))[0];if(!t)return;
   // Needed so spareRow's stock badge is accurate — My Calls never loads
   // Inventory otherwise, so allInventory could be empty here.
-  if(!allInventory||!allInventory.length) allInventory=await sbAll('inventory','?order=item_name').catch(function(){return[];});
+  if(_invP) allInventory=await _invP;
   window._currentUpdateTicket=t;
   // On Site: the part can be sitting in the assigned engineer's OWN bag
   // even if company inventory shows 0 — a part fully in the bag is ready to
@@ -19107,11 +19109,14 @@ async function doVisitStart(ticketId){
   const timeNow=now.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
   const dateNow=now.toLocaleDateString('en-CA');
   const memberId=currentUser.eng_id||currentUser.user_id;
+  // Start the independent look-ups together (they used to run one after another) and only pull the columns needed.
+  const _vsTkP=sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(ticketId)+'&select=id,ticket_no,cname,model,service_type,timeline').catch(function(){return[];});
+  const _vsKmP=currentUser.role==='engineer'?kmTodayLogs():Promise.resolve(null);
+  const _vsOpenP=sb('work_logs','GET',null,'?eng_id=eq.'+encodeURIComponent(memberId)+'&log_date=eq.'+dateNow+'&to_time=eq.OPEN');
 
   // Block if already an OPEN log exists (auto-close stale logs for already-closed tickets)
   try{
-    const openLogs=await sb('work_logs','GET',null,
-      '?eng_id=eq.'+encodeURIComponent(memberId)+'&log_date=eq.'+dateNow+'&to_time=eq.OPEN');
+    const openLogs=await _vsOpenP;
     if(openLogs&&openLogs.length){
       const ol=openLogs[0];
       // Check if the associated ticket is already closed — if so, auto-close the stale log
@@ -19119,7 +19124,7 @@ async function doVisitStart(ticketId){
       let ticketPaused=false;
       if(ol.ticket_id){
         try{
-          const olT=await sb('tickets','GET',null,'?id=eq.'+ol.ticket_id);
+          const olT=await sb('tickets','GET',null,'?id=eq.'+ol.ticket_id+'&select=status');
           const olStatus=olT&&olT[0]?olT[0].status:'';
           if(['Closed','Customer Reject','Call Cancel','Delivered','Sent to MSC'].includes(olStatus)){
             ticketClosed=true;
@@ -19141,7 +19146,7 @@ async function doVisitStart(ticketId){
 
   // Carry In calls need no KM/GPS tracking — the engineer isn't travelling for
   // them, so skip all KM prompts (catch-up + opening) for a Carry In ticket.
-  var _vsSvc='';try{var _vsT=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(ticketId)+'&select=service_type'))[0];_vsSvc=_vsT&&_vsT.service_type||'';}catch(e){}
+  var _vsSvc='',_vsTk=null;try{_vsTk=((await _vsTkP)||[])[0]||null;_vsSvc=_vsTk&&_vsTk.service_type||'';}catch(e){}
   var _vsKmOk=currentUser.role==='engineer'&&_vsSvc!=='Carry In';
   // KM CATCH-UP — if the engineer SKIPPED an arrival KM at a previous call's
   // "Reached Location", it becomes mandatory now, at this next travel start.
@@ -19156,7 +19161,7 @@ async function doVisitStart(ticketId){
   // KM TRACKING — first travel of the day requires Opening KM odometer photo (office/home)
   if(_vsKmOk){
     try{
-      var _kmL=await kmTodayLogs();
+      var _kmL=await _vsKmP;
       if(_kmL!==null&&!_kmL.some(function(l){return l.entry_type==='opening';})){
         openKmCapture({type:'opening',ticketId:null,onDone:function(){doVisitStart(ticketId);}});
         return;
@@ -19165,10 +19170,12 @@ async function doVisitStart(ticketId){
   }
 
   try{
-    const t=(await sb('tickets','GET',null,`?id=eq.${ticketId}`))[0];
+    const t=_vsTk||(await sb('tickets','GET',null,`?id=eq.${ticketId}`))[0];
     const ticketLabel=(t?.ticket_no||ticketId)+(t?.cname?' — '+t.cname:'')+(t?.model?' | '+t.model:'');
 
-    // Add Traveling log (OPEN)
+    // Add Traveling log (OPEN) and stamp the ticket timeline at the same time
+    const _vsTl=[...(t?.timeline||[]),{action:'Visit Start',by:currentUser.name,at:now.toISOString(),note:'Travel started: '+timeNow}];
+    const _vsPatch=sb('tickets','PATCH',{timeline:_vsTl,updated_at:now.toISOString()},`?id=eq.${ticketId}`).catch(()=>{});
     await sb('work_logs','POST',{
       eng_id:memberId,
       eng_name:currentUser.name,
@@ -19182,9 +19189,7 @@ async function doVisitStart(ticketId){
       created_at:now.toISOString()
     });
 
-    // Save Visit Start to ticket timeline so Excel report can extract travel time
-    const tlVisit=[...(t?.timeline||[]),{action:'Visit Start',by:currentUser.name,at:now.toISOString(),note:'Travel started: '+timeNow}];
-    await sb('tickets','PATCH',{timeline:tlVisit,updated_at:now.toISOString()},`?id=eq.${ticketId}`).catch(()=>{});
+    await _vsPatch; // (timeline entry lets the Excel report extract travel time)
 
     alert('🚗 Visit Start! Traveling log started — '+timeNow);
     closeModal('modal-eng-update');
@@ -19307,15 +19312,21 @@ async function doReachedLocation(ticketId){
     var engId=currentUser.eng_id||currentUser.user_id;
     // Close the open traveling log — travel ends at arrival, not at Work Start.
     // This runs even on Skip so travel/repair timing stays correct.
+    // the travel-log work and the ticket-timeline work run side by side (they are independent)
+    var _rlTkP=sb('tickets','GET',null,'?id=eq.'+ticketId+'&select=id,timeline');_rlTkP.catch(function(){});
+    var _rlLogs=(async function(){
+      try{
+        var openLogs=await sb('work_logs','GET',null,'?eng_id=eq.'+encodeURIComponent(engId)+'&log_date=eq.'+dateNow+'&to_time=eq.OPEN&log_type=eq.travel');
+        await Promise.all((openLogs||[]).map(function(l){return sb('work_logs','PATCH',{to_time:timeNow},'?id=eq.'+l.id).catch(function(){});}));
+      }catch(e){}
+    })();
     try{
-      var openLogs=await sb('work_logs','GET',null,'?eng_id=eq.'+encodeURIComponent(engId)+'&log_date=eq.'+dateNow+'&to_time=eq.OPEN&log_type=eq.travel');
-      for(var i=0;i<(openLogs||[]).length;i++){await sb('work_logs','PATCH',{to_time:timeNow},'?id=eq.'+openLogs[i].id).catch(function(){});}
-    }catch(e){}
-    try{
-      var t=(await sb('tickets','GET',null,'?id=eq.'+ticketId))[0];
+      var t=((await _rlTkP)||[])[0];
+      if(!t)throw new Error('ticket not loaded'); // never overwrite the timeline blindly
       var tl=[...(t?.timeline||[]),{action:'Reached Location',by:currentUser.name,at:now.toISOString(),note:skipped?('Reached at '+timeNow+' — KM skipped (next travel start ma karse)'):('Arrival KM recorded at '+timeNow)}];
       await sb('tickets','PATCH',{timeline:tl,updated_at:now.toISOString()},'?id=eq.'+ticketId);
     }catch(e){}
+    await _rlLogs;
     alert('📍 Reached Location saved — '+timeNow+(skipped?'\n\n⏭️ KM skip karyu — next call na Visit Start (travel start) par farjiyat KM levase.':'')+'\n\nNow go inside and tap 🔧 Work Start when you begin work.');
     try{closeModal('modal-eng-update');openEngUpdate(ticketId);}catch(e){}
   }});
@@ -31361,11 +31372,11 @@ async function kmLastReadingEver(){
 function captureKmPhoto(){
   var vid=document.getElementById('km-video');if(!vid)return;
   if(vid.readyState<2||vid.videoWidth===0){alert('⚠️ Camera is still loading — try again in a second.');return;}
-  var w=Math.min(1280,vid.videoWidth);
+  var w=Math.min(1024,vid.videoWidth);
   var h=Math.round(vid.videoHeight*(w/vid.videoWidth));
   var canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
   canvas.getContext('2d').drawImage(vid,0,0,w,h);
-  _kmPhotoData=canvas.toDataURL('image/jpeg',0.72);
+  _kmPhotoData=canvas.toDataURL('image/jpeg',0.68);
   vid.style.display='none';
   var gb=document.getElementById('km-guide-box');if(gb)gb.style.display='none';
   var gt=document.getElementById('km-guide-text');if(gt)gt.style.display='none';
