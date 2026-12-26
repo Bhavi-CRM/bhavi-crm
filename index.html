@@ -9525,7 +9525,7 @@ async function openEngUpdate(id){
       <div class="form-group"><label>Service / Labour ₹ (incl. GST)</label><input type="number" id="upd-labor" value="${t.labor||t.service_charges||0}" oninput="refreshEstimateTotal()"></div>
       <div class="form-group"><label>Other ₹</label><input type="number" id="upd-other" value="${t.other_charge||0}" oninput="refreshEstimateTotal()"></div>
     </div>`:`<input type="hidden" id="upd-labor" value="0"><input type="hidden" id="upd-other" value="0"><div class="alert alert-info">Warranty — no charges</div>`}
-    <div id="estimate-total-bar" style="display:none;background:#f0fdf4;border:1.5px solid #16a34a;border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:13px;"></div>
+    <div id="estimate-total-bar" style="display:none;position:sticky;bottom:68px;z-index:6;background:#f0fdf4;border:1.5px solid #16a34a;border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:13px;box-shadow:0 -4px 12px rgba(0,0,0,0.08);"></div>
     <hr class="divider">
     <div class="form-group" style="background:#f0f9ff;border:1.5px solid #7dd3fc;border-radius:10px;padding:12px;margin-bottom:10px;">
       <label style="font-weight:700;color:#0369a1;font-size:13px;">📎 Attachments ${(t.wc_type==='CSP'&&!_isFujifilmTicket(t))?'<span class="req">*</span>':''} <span style="font-size:11px;font-weight:400;color:#64748b;">— Job Sheet photo${(t.wc_type==='CSP'&&!_isFujifilmTicket(t))?' farjiyat (Close mate, CSP call)':' (optional)'}. Bija printer report vagere optional (max 2). Camera ke gallery banne chale.</span></label>
@@ -9724,12 +9724,36 @@ async function prToggleBag(){
   }catch(e){box.innerHTML='<div style="font-size:12px;color:#dc2626;">Could not load bag.</div>';}
 }
 function prBagAll(on){document.querySelectorAll('.pr-bag-c').forEach(function(c){c.checked=on;});}
+function _prUnitPrice(code){
+  var c=String(code||'').toUpperCase();
+  var it=(typeof allInventory!=='undefined'&&allInventory||[]).find(function(x){return String(x.part_code||'').toUpperCase()===c;});
+  return it?(parseFloat(it.unit_price)||0):0;
+}
+function _prShowsPrice(){
+  // price preview only on calls that are billed to the customer (not free warranty)
+  var lab=document.getElementById('upd-labor');
+  return !!(lab&&lab.type!=='hidden'&&window._currentUpdateTicket&&window._currentUpdateTicket.id===partReqTicketId);
+}
 function prRenderStaged(){
   var el=document.getElementById('pr-staged');if(!el)return;
   var a=window._prStaged||[];
   var btn=document.getElementById('pr-submit-btn');
   if(!a.length){el.innerHTML='';return;}
-  el.innerHTML='<div style="font-size:12px;font-weight:700;color:#0d9488;margin-bottom:4px;">📋 Parts added to list ('+a.length+')</div>'+a.map(function(x,i){return '<div style="display:flex;gap:8px;align-items:center;font-size:12.5px;background:var(--bg);border-radius:8px;padding:5px 9px;margin-bottom:4px;"><span style="flex:1;"><b>'+escHtml(x.code)+'</b> — '+escHtml(x.name)+' × '+x.qty+(x.pre?' <span style="color:#0d9488;">(Pre-Dispatched)</span>':'')+'</span><button onclick="prRemoveStaged('+i+')" style="border:none;background:none;color:#dc2626;cursor:pointer;font-size:14px;">✕</button></div>';}).join('');
+  var showP=_prShowsPrice(),newSum=0;
+  var rows=a.map(function(x,i){
+    var lp=_prUnitPrice(x.code)*(x.qty||1);newSum+=lp;
+    return '<div style="display:flex;gap:8px;align-items:center;font-size:12.5px;background:var(--bg);border-radius:8px;padding:5px 9px;margin-bottom:4px;"><span style="flex:1;"><b>'+escHtml(x.code)+'</b> — '+escHtml(x.name)+' × '+x.qty+(x.pre?' <span style="color:#0d9488;">(Pre-Dispatched)</span>':'')+'</span>'+(showP?'<b>₹'+lp.toFixed(0)+'</b>':'')+'<button onclick="prRemoveStaged('+i+')" style="border:none;background:none;color:#dc2626;cursor:pointer;font-size:14px;">✕</button></div>';
+  }).join('');
+  var tot='';
+  if(showP){
+    var cur=_estParts(),svc=parseFloat(document.getElementById('upd-labor')?.value)||0,oth=parseFloat(document.getElementById('upd-other')?.value)||0;
+    tot='<div style="background:#f0fdf4;border:1.5px solid #16a34a;border-radius:8px;padding:8px 10px;margin-top:6px;font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:space-between;">'
+      +'<span>🔩 Parts (saved ₹'+cur.toFixed(0)+' + new ₹'+newSum.toFixed(0)+'): <b>₹'+(cur+newSum).toFixed(0)+'</b></span>'
+      +'<span>🔧 Service: <b>₹'+svc.toFixed(0)+'</b></span>'
+      +(oth>0?'<span>📎 Other: <b>₹'+oth.toFixed(0)+'</b></span>':'')
+      +'<span style="font-size:14px;font-weight:700;color:#0d9488;">= TOTAL ₹'+(cur+newSum+svc+oth).toFixed(0)+'</span></div>';
+  }
+  el.innerHTML='<div style="font-size:12px;font-weight:700;color:#0d9488;margin-bottom:4px;">📋 Parts added to list ('+a.length+')</div>'+rows+tot;
 }
 function prRemoveStaged(i){(window._prStaged||[]).splice(i,1);prRenderStaged();}
 function prAddToList(){
@@ -10543,22 +10567,24 @@ function spareRow(s,i){
   return `<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;font-size:13px;background:var(--bg);border-radius:8px;padding:6px 10px;flex-wrap:wrap;"><span style="flex:1;color:var(--primary);font-weight:600;">${s.code||'-'}${isCons?' <span style="font-size:9px;font-weight:700;color:#b45309;background:#fef3c7;padding:1px 4px;border-radius:4px;">CONS</span>':''}</span><span style="flex:2;">${s.name}</span><span style="flex:0.5;">×${s.qty}</span><span style="flex:0.7;text-align:center;color:#7c3aed;font-size:11px;">GST ${gp}%</span>${stockBadge}<span class="sp-hold" data-code="${String(s.code||'').replace(/"/g,'')}" data-need="${s.qty||1}"></span><span style="flex:1;text-align:right;"><b>${priceHtml}</b></span><button class="btn-icon" onclick="removeSpare(${i})" style="color:var(--danger);">✕</button></div>`;
 }
 function removeSpare(i){currentSpares.splice(i,1);document.getElementById('spares-list').innerHTML=currentSpares.map((s,i)=>spareRow(s,i)).join('');refreshEstimateTotal();}
+function _estParts(){return (currentSpares||[]).reduce(function(a,s){return a+(_spareHidesPrice(s)?0:(s.qty||1)*(s.price||0));},0);}
 function refreshEstimateTotal(){
-  var parts=currentSpares.reduce(function(a,s){return a+(_spareHidesPrice(s)?0:(s.qty||1)*(s.price||0));},0);
-  var svc=parseFloat(document.getElementById('upd-labor')?.value)||0;
-  var other=parseFloat(document.getElementById('upd-other')?.value)||0;
-  var total=parts+svc+other;
   var el=document.getElementById('estimate-total-bar');
   if(!el)return;
-  if(total>0){
-    el.style.display='';
-    el.innerHTML='<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;align-items:center;">'
-      +(parts>0?'<span>🔩 Parts: <b>₹'+parts.toFixed(0)+'</b></span>':'')
-      +(svc>0?'<span>🔧 Service: <b>₹'+svc.toFixed(0)+'</b></span>':'')
-      +(other>0?'<span>📎 Other: <b>₹'+other.toFixed(0)+'</b></span>':'')
-      +'<span style="font-size:15px;font-weight:700;color:#0d9488;">= TOTAL: ₹'+total.toFixed(0)+'</span>'
-      +'</div>';
-  }else{el.style.display='none';}
+  var lab=document.getElementById('upd-labor');
+  if(!lab||lab.type==='hidden'){el.style.display='none';return;} // warranty call: no charges
+  var parts=_estParts();
+  var svc=parseFloat(lab.value)||0;
+  var other=parseFloat(document.getElementById('upd-other')?.value)||0;
+  var total=parts+svc+other;
+  var n=(currentSpares||[]).filter(function(s){return !_spareHidesPrice(s);}).length;
+  el.style.display='';
+  el.innerHTML='<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 14px;align-items:center;">'
+    +'<span>🔩 Parts ('+n+'): <b>₹'+parts.toFixed(0)+'</b></span>'
+    +'<span>🔧 Service: <b>₹'+svc.toFixed(0)+'</b></span>'
+    +(other>0?'<span>📎 Other: <b>₹'+other.toFixed(0)+'</b></span>':'')
+    +'<span style="font-size:15px;font-weight:700;color:#0d9488;">= TOTAL: ₹'+total.toFixed(0)+'</span>'
+    +'</div>';
 }
 
 async function saveEngUpdate(){
