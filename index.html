@@ -8738,7 +8738,7 @@ function qtSuggest(inp){
   var vn=v.replace(/[^a-z0-9]/g,'');
   if(!vn){box.style.display='none';return;}
   var _n=function(x){return String(x||'').toLowerCase().replace(/[^a-z0-9]/g,'');};
-  var res=(allInventory||[]).filter(function(p){return _n(p.part_code).indexOf(vn)!==-1||String(p.item_name||'').toLowerCase().indexOf(v)!==-1||_n(p.item_name).indexOf(vn)!==-1;});
+  var res=_partSearch(allInventory||[],v);
   res.sort(function(x,y){var a=_n(x.part_code).indexOf(vn)===0?0:1,b=_n(y.part_code).indexOf(vn)===0?0:1;return a-b;});
   res=res.slice(0,10);
   if(!res.length){box.style.display='none';return;}
@@ -9772,6 +9772,34 @@ async function savePartRequestBatch(){
   if(failed.length)msg+='\n\n⚠️ Failed: '+failed.join(', ')+' — please add again.';
   alert(msg);
 }
+// ===== FREE PART SEARCH (used by every part picker) ================================================
+// Ignores - / . and spaces and word order: "70bk", "gi70", "GI 70 BK", "pixma 70" all find GI-70-BK.
+// Every typed word must be found somewhere in code / name / model / brand / HSN / old-new twin code.
+function _partNorm(v){return String(v==null?'':v).toLowerCase().replace(/[^a-z0-9]+/g,'');}
+function _partTokens(q){return Array.isArray(q)?q:String(q||'').toLowerCase().split(/\s+/).map(_partNorm).filter(Boolean);}
+function _partCtx(){
+  const c=window._partCtxC;
+  if(c&&Date.now()-c.at<5000&&c.n===(allInventory||[]).length)return c;
+  const br={},rf={};
+  ((typeof allBrands!=='undefined'&&allBrands)||[]).forEach(function(b){br[b.id]=b.name;});
+  (allInventory||[]).forEach(function(x){if(x.part_code&&x.replaced_by){const k=String(x.replaced_by).toUpperCase();(rf[k]=rf[k]||[]).push(x.part_code);}});
+  return (window._partCtxC={at:Date.now(),n:(allInventory||[]).length,br:br,rf:rf});
+}
+function _partMatchOne(i,q){
+  const toks=_partTokens(q);if(!toks.length)return true;
+  const c=_partCtx();
+  const h=_partNorm((i.part_code||'')+' '+(i.item_name||'')+' '+(i.category||'')+' '+(i.hsn_code||'')+' '+(c.br[i.brand_id]||'')+' '+(i.replaced_by||'')+' '+((c.rf[String(i.part_code||'').toUpperCase()]||[]).join(' ')));
+  return toks.every(function(t){return h.indexOf(t)>-1;});
+}
+function _partSearch(list,q){const toks=_partTokens(q);return toks.length?(list||[]).filter(function(i){return _partMatchOne(i,toks);}):(list||[]);}
+// same idea for any text (invoice items, catalogue rows …)
+function _freeMatch(text,q){const toks=_partTokens(q);if(!toks.length)return true;const h=_partNorm(text);return toks.every(function(t){return h.indexOf(t)>-1;});}
+var _invLoadP=null;
+async function _ensureInventoryLoaded(){
+  if(allInventory&&allInventory.length)return;
+  if(!_invLoadP)_invLoadP=sbAll('inventory','?order=item_name').then(function(r){allInventory=r;_invLoadP=null;return r;}).catch(function(){_invLoadP=null;return[];});
+  await _invLoadP;
+}
 async function searchPartsAC(q){
   const list=document.getElementById('req-parts-ac');
   if(!q||q.length<2){list.classList.remove('open');return;}
@@ -9779,7 +9807,8 @@ async function searchPartsAC(q){
     const isEng=currentUser.role==='engineer' && partReqServiceType==='On Site';
     if(isEng){
       // Engineers: search inventory for names/codes, then cross-check eng_stock
-      const parts=await sb('inventory','GET',null,`?or=(part_code.ilike.*${q}*,item_name.ilike.*${q}*)&limit=8`);
+      await _ensureInventoryLoaded();
+      const parts=_partSearch(allInventory||[],q).slice(0,10);
       if(!parts.length){list.classList.remove('open');return;}
       const engStock=await sb('eng_stock','GET',null,`?owner=eq.${encodeURIComponent(currentUser.name)}`).catch(()=>[]);
       list.innerHTML=parts.map(p=>{
@@ -9789,7 +9818,8 @@ async function searchPartsAC(q){
         return `<div class="ac-item" onclick="selectReqPart('${p.part_code||''}','${p.item_name.replace(/'/g,"\\'")}',${bagQty},${p.unit_price})">${p.part_code||'—'} — ${p.item_name} <span style="float:right;font-size:11px;color:${color};">Your Bag: ${bagQty}</span></div>`;
       }).join('');
     }else{
-      const parts=await sb('inventory','GET',null,`?or=(part_code.ilike.*${q}*,item_name.ilike.*${q}*)&limit=8`);
+      await _ensureInventoryLoaded();
+      const parts=_partSearch(allInventory||[],q).slice(0,10);
       list.innerHTML=parts.map(p=>`<div class="ac-item" onclick="selectReqPart('${p.part_code||''}','${p.item_name.replace(/'/g,"\\'")}',${p.qty_in_stock},${p.unit_price})">${p.part_code||'—'} — ${p.item_name} <span style="float:right;font-size:11px;color:${p.qty_in_stock>0?'var(--success)':'var(--danger)'};">Stock: ${p.qty_in_stock}</span></div>`).join('');
     }
     list.classList.toggle('open',list.innerHTML.length>0);
@@ -11616,7 +11646,7 @@ function invTallyRenderRows(){
   const items=allInventory.filter(function(i){
     if(consOnly&&!i.is_consumable)return false;
     if(!q)return true;
-    return (i.part_code||'').toLowerCase().includes(q)||(i.item_name||'').toLowerCase().includes(q);
+    return _partMatchOne(i,q);
   }).sort(function(a,b){return (a.part_code||'').localeCompare(b.part_code||'');});
   const rows=items.map(function(i){
     const withEng=engStock.filter(function(s){return s.part_id===i.id;}).reduce(function(a,s){return a+(s.qty||0);},0);
@@ -11747,7 +11777,7 @@ function downloadBlankTallySheet(){
   const items=(allInventory||[]).filter(function(i){
     if(consOnly&&!i.is_consumable)return false;
     if(!q)return true;
-    return (i.part_code||'').toLowerCase().includes(q)||(i.item_name||'').toLowerCase().includes(q);
+    return _partMatchOne(i,q);
   }).sort(function(a,b){return (a.part_code||'').localeCompare(b.part_code||'');});
   if(!items.length){alert('No parts to include — check your search/filter.');return;}
   const rows=items.map(function(i){
@@ -14894,7 +14924,7 @@ function epaFilterParts(){
   const drop=document.getElementById('epa-part-drop');
   if(!drop)return;
   const all=(allInventory||[]).slice().sort((a,b)=>(a.part_code||'').localeCompare(b.part_code||''));
-  const filtered=q?all.filter(i=>(i.part_code||'').toLowerCase().includes(q)||(i.item_name||'').toLowerCase().includes(q)):all;
+  const filtered=q?_partSearch(all,q):all;
   const items=filtered.slice(0,80);
   const engineers=[...new Set(allEngStock.map(s=>s.owner))].sort();
   drop.innerHTML=items.length
@@ -15029,7 +15059,7 @@ function renderEPOverview(){
 
   // Now render just the results table
   const searchQ=(document.getElementById('ep-ov-search')?.value||'').toLowerCase();
-  const items=searchQ?allItems.filter(p=>(p.part_code||'').toLowerCase().includes(searchQ)||(p.item_name||'').toLowerCase().includes(searchQ)):allItems;
+  const items=searchQ?_partSearch(allItems,searchQ):allItems;
   const rows=items.map(p=>{
     const officeQty=p.qty_in_stock||0;
     const engTotal=engineers.reduce((a,e)=>a+epGetQty(e,p.id),0);
@@ -15453,7 +15483,7 @@ function epFilterParts(prefix){
   const drop=document.getElementById(prefix+'-part-drop');
   if(!drop)return;
   const all=(allInventory||[]).slice().sort((a,b)=>(a.part_code||'').localeCompare(b.part_code||''));
-  const filtered=q?all.filter(i=>(i.part_code||'').toLowerCase().includes(q)||(i.item_name||'').toLowerCase().includes(q)):all;
+  const filtered=q?_partSearch(all,q):all;
   const items=filtered.slice(0,60);
   drop.innerHTML=items.length
     ?items.map(i=>{const stk=i.qty_in_stock||0;const sc=stk>0?'#059669':'#dc2626';const label=(i.part_code?i.part_code+' — '+i.item_name:i.item_name);return`<div class="ep-drop-item" data-prefix="${prefix}" data-part-id="${i.id}" data-label="${label.replace(/"/g,'&quot;')}"><span><b style="color:var(--primary)">${i.part_code||''}</b>${i.part_code?' — ':''}<span style="color:#1e293b">${i.item_name}</span></span><span style="font-size:11px;font-weight:700;color:${sc};white-space:nowrap;margin-left:8px;">Stk: ${stk}</span></div>`;}).join('')
@@ -16440,7 +16470,7 @@ function eprFilterParts(idx){
   const drop=document.getElementById('epr-drop-'+idx);if(!drop)return;
   if(!q){drop.style.display='none';return;}
   const all=(allInventory||[]).slice().sort((a,b)=>(a.part_code||'').localeCompare(b.part_code||''));
-  const filtered=all.filter(i=>(i.part_code||'').toLowerCase().includes(q)||(i.item_name||'').toLowerCase().includes(q));
+  const filtered=_partSearch(all,q);
   drop.innerHTML=filtered.slice(0,60).map(i=>{const stk=i.qty_in_stock||0;const stkColor=stk>5?'#059669':stk>0?'#d97706':'#dc2626';const stkLabel=stk>5?'✅ Good':stk>0?'⚠️ Low':'❌ Out';const label=(i.part_code?i.part_code+' — '+i.item_name:i.item_name);return`<div class="ep-drop-item" data-idx="${idx}" data-part-id="${i.id}" data-label="${label.replace(/"/g,'&quot;')}" style="padding:11px 14px;border-bottom:1px solid #f1f5f9;cursor:pointer;display:grid;grid-template-columns:1fr auto;gap:12px;align-items:center;">
     <div style="min-width:0;"><span style="font-size:12px;font-weight:700;color:var(--primary);display:block;">${i.part_code||'—'}</span><span style="font-size:11px;color:#64748b;display:block;overflow:hidden;text-overflow:ellipsis;">${i.item_name}</span></div>
     <div style="text-align:right;white-space:nowrap;"><span style="font-size:11px;font-weight:700;color:${stkColor};">${stkLabel}</span><br><span style="font-size:10px;color:#94a3b8;">Stk: ${stk}</span></div>
@@ -16495,7 +16525,7 @@ function errShowParts(){
   if(!drop)return;
   const myPartIds=new Set(_myEngStock.map(s=>s.part_id));
   const myParts=(allInventory||[]).filter(i=>myPartIds.has(i.id)).sort((a,b)=>(a.part_code||'').localeCompare(b.part_code||''));
-  const filtered=q?myParts.filter(i=>(i.part_code||'').toLowerCase().includes(q)||(i.item_name||'').toLowerCase().includes(q)):myParts;
+  const filtered=q?_partSearch(myParts,q):myParts;
   const alreadySelected=new Set(Object.keys(_errSelectedParts));
   drop.innerHTML=filtered.slice(0,60).map(i=>{
     const myStk=_myEngStock.find(s=>s.part_id===i.id);const stk=myStk?.qty||0;
@@ -26195,7 +26225,7 @@ function filterBSMDrop(i){
   if(!input||!drop)return;
   var q=(input.value||'').toLowerCase().trim();
   var items=window._autoInvItems||[];
-  var filtered=q?items.filter(function(it){return(it.item_name||'').toLowerCase().includes(q)||(it.brand||'').toLowerCase().includes(q);}):items;
+  var filtered=q?items.filter(function(it){return _freeMatch((it.item_name||'')+' '+(it.brand||''),q);}):items;
   var html='';
   filtered.slice(0,40).forEach(function(it){
     // Store all data in dataset — no escaping issues
@@ -28725,7 +28755,7 @@ function calcASITotal(){
 function filterASIDropdown(){
   var q=(document.getElementById('asi-search')?.value||'').toLowerCase();
   var items=window._asiInvItems||[];
-  var filtered=q?items.filter(function(i){return(i.item_name||'').toLowerCase().includes(q)||(i.brand||'').toLowerCase().includes(q)||(i.model_no||'').toLowerCase().includes(q)||(i.description||'').toLowerCase().includes(q);}):items;
+  var filtered=q?items.filter(function(i){return _freeMatch((i.item_name||'')+' '+(i.brand||'')+' '+(i.model_no||'')+' '+(i.description||''),q);}):items;
   renderASIDropdown(filtered);
   document.getElementById('asi-dropdown').style.display=filtered.length||q?'':'none';
 }
