@@ -20233,7 +20233,7 @@ function addPaymentRow(){
   var pr=document.getElementById('payment-rows');
   if(!pr)return;
   var rows=pr.querySelectorAll('.payment-row').length;
-  if(rows>=5)return;
+  if(rows>=8)return;
   var div=document.createElement('div');
   div.className='payment-row';
   div.style.cssText='display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;margin-bottom:8px;align-items:center;';
@@ -20248,7 +20248,7 @@ function addPaymentRow(){
     // first option (Cash) instead — a call actually paid by Cheque/Card
     // would show as Cash in the Daily Report. No default option now either,
     // so an unmatched mode is visibly blank instead of silently "Cash".
-    +'<option value="">— Select —</option><option value="Cash">💵 Cash</option><option value="Online">📱 Online</option><option value="Check">🏦 Cheque</option><option value="Card">💳 Card</option><option value="Pending for Delivery">⏳ Pending for Delivery</option></select>'
+    +'<option value="">— Select —</option><option value="Cash">💵 Cash</option><option value="Online">📱 Online</option><option value="Check">🏦 Cheque</option><option value="Card">💳 Card</option><option value="Credit (Company Bill)">🧾 Company Bill — Pay Later</option><option value="Pending for Delivery">⏳ Pending for Delivery</option></select>'
     +'<button onclick="this.parentElement.remove();updatePaymentTotal();" style="background:var(--danger);color:#fff;border:none;border-radius:8px;padding:7px 10px;cursor:pointer;font-size:13px;">✕</button>';
   pr.appendChild(div);
 }
@@ -20409,7 +20409,19 @@ async function drAutoFillCalls(){
       var pr2=document.getElementById('payment-rows');
       if(pr2&&payTickets.length){
         pr2.innerHTML='';
-        payTickets.slice(0,5).forEach(function(t){
+        // One row per call; a call paid in several modes (split) gets one row per mode.
+        var _entries=[];
+        payTickets.forEach(function(t){
+          var sp=t.payment_splits;if(typeof sp==='string'){try{sp=JSON.parse(sp);}catch(e){sp=null;}}
+          if(Array.isArray(sp)&&sp.length>1){
+            sp.forEach(function(x){if(x&&(parseFloat(x.amount)||0)>0)_entries.push({name:t.cname||'',amt:parseFloat(x.amount)||0,mode:x.mode||''});});
+          }else{
+            var m=t.payment_mode||'';
+            if(Array.isArray(sp)&&sp.length===1&&sp[0]&&sp[0].mode)m=sp[0].mode;
+            _entries.push({name:t.cname||'',amt:_pcAmount(t),mode:m,pending:(!m&&t.status==='Pending for Delivery')});
+          }
+        });
+        _entries.slice(0,8).forEach(function(en){
           addPaymentRow();
           var rowsNow=pr2.querySelectorAll('.payment-row');
           var row=rowsNow[rowsNow.length-1];
@@ -20417,12 +20429,16 @@ async function drAutoFillCalls(){
           var nameInp=row.querySelector('input[type=text]');
           var amtInp=row.querySelector('.pay-amount');
           var modeSel=row.querySelector('.pay-mode');
-          if(nameInp)nameInp.value=t.cname||'';
-          if(amtInp)amtInp.value=_pcAmount(t);
-          if(modeSel&&t.payment_mode){
-            var okMode=Array.prototype.some.call(modeSel.options,function(o){return o.value===t.payment_mode;});
-            if(okMode)modeSel.value=t.payment_mode;
-          }else if(modeSel&&!t.payment_mode&&t.status==='Pending for Delivery'){
+          if(nameInp)nameInp.value=en.name;
+          if(amtInp)amtInp.value=en.amt;
+          if(modeSel&&en.mode){
+            var okMode=Array.prototype.some.call(modeSel.options,function(o){return o.value===en.mode;});
+            if(!okMode){ // unknown / older mode text: keep it visible instead of leaving the box blank
+              var m2=/credit|company/i.test(en.mode)?'Credit (Company Bill)':'';
+              if(m2){modeSel.value=m2;}
+              else{var op=document.createElement('option');op.value=en.mode;op.textContent=en.mode;modeSel.appendChild(op);modeSel.value=en.mode;}
+            }else modeSel.value=en.mode;
+          }else if(modeSel&&en.pending){
             // Carry In repaired but not yet delivered — payment will come at delivery
             modeSel.value='Pending for Delivery';
           }
@@ -20734,7 +20750,7 @@ function formatDailyReportWA(d){
     lines.push('💰 *PAYMENT COLLECTED*');
     lines.push('▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔');
     pmFiltered.forEach(function(p){
-      var modeIcon=p.mode==='Cash'?'💵':p.mode==='Online'?'📲':p.mode==='Pending for Delivery'?'⏳':'🏦';
+      var modeIcon=p.mode==='Cash'?'💵':p.mode==='Online'?'📲':p.mode==='Pending for Delivery'?'⏳':/credit|company/i.test(String(p.mode||''))?'🧾':'🏦';
       lines.push('  ▸ '+p.customer+' → *₹'+p.amount+'*  '+modeIcon+' '+p.mode);
     });
     lines.push('  ─────────────────────');
