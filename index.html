@@ -5952,11 +5952,66 @@ function ticketPagerHtml(info){
     +'<button class="btn btn-outline btn-sm" '+(info.page>=info.totalPages?'disabled':'')+' onclick="window._ticketPage++;filterTickets(true);">Next ›</button>'
     +'</div></div>';
 }
+function _canEditMobile(){
+  return !!currentUser&&(currentUser.role==='admin'||currentUser.role==='work_controller'||currentUser.role_type==='work_controller'||window._isCspMgr);
+}
+async function openMobileEdit(id){
+  if(!_canEditMobile())return;
+  var t=(allTickets||[]).find(function(x){return x.id===id;});
+  if(!t){try{t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];}catch(e){}}
+  if(!t)return;
+  var ex=document.getElementById('modal-mobile-edit');if(ex)ex.remove();
+  var ov=document.createElement('div');ov.id='modal-mobile-edit';ov.className='modal-overlay';
+  var inp='width:100%;border:1.5px solid var(--border);border-radius:8px;padding:9px 12px;font-size:14px;box-sizing:border-box;';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:420px;"><div class="modal-header"><h2>📞 Edit Contact Numbers</h2><button class="close-btn" onclick="document.getElementById(\'modal-mobile-edit\').remove()">✕</button></div>'
+   +'<div class="modal-body" style="padding:16px;display:flex;flex-direction:column;gap:10px;">'
+   +'<div style="font-size:12px;color:#374151;"><b>'+escHtml(t.id)+'</b> — '+escHtml(t.cname||'')+'</div>'
+   +'<div><label style="font-size:12px;font-weight:700;">Primary Mobile <span style="color:#dc2626">*</span></label><input type="tel" id="me-mobile" value="'+escHtml(t.mobile||'')+'" maxlength="15" style="'+inp+'"></div>'
+   +'<div><label style="font-size:12px;font-weight:700;">Secondary Mobile</label><input type="tel" id="me-alt" value="'+escHtml(t.alt_mobile||'')+'" maxlength="15" placeholder="Optional" style="'+inp+'"></div>'
+   +'<div><label style="font-size:12px;font-weight:700;">Email</label><input type="email" id="me-email" value="'+escHtml(t.email||'')+'" placeholder="Optional" style="'+inp+'"></div>'
+   +'<div style="font-size:11px;color:#6b7280;">Only the contact details of this call are changed. The change is saved in the call history.</div></div>'
+   +'<div class="modal-footer" style="display:flex;gap:8px"><button class="btn btn-outline" onclick="document.getElementById(\'modal-mobile-edit\').remove()">Cancel</button><button class="btn btn-primary" id="me-save">Save</button></div></div>';
+  document.body.appendChild(ov);
+  document.getElementById('me-save').onclick=function(){saveMobileEdit(id);};
+  setTimeout(function(){var i=document.getElementById('me-mobile');if(i)i.focus();},100);
+}
+async function saveMobileEdit(id){
+  var btn=document.getElementById('me-save');
+  var dig=function(v){return String(v||'').replace(/[^0-9]/g,'');};
+  var m=dig(document.getElementById('me-mobile').value),a=dig(document.getElementById('me-alt').value);
+  var em=(document.getElementById('me-email').value||'').trim();
+  if(m.length<10){alert('Please enter a valid primary mobile number (10 digits).');return;}
+  if(a&&a.length<10){alert('Secondary mobile must be 10 digits, or leave it blank.');return;}
+  if(em&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)){alert('Please enter a valid email address, or leave it blank.');return;}
+  if(m.length>10)m=m.slice(-10);if(a.length>10)a=a.slice(-10);
+  if(btn){btn.disabled=true;btn.textContent='Saving…';}
+  try{
+    var t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];if(!t)throw new Error('Call not found');
+    var ch=[];
+    if((t.mobile||'')!==m)ch.push('Mobile '+(t.mobile||'—')+' → '+m);
+    if((t.alt_mobile||'')!==a)ch.push('Secondary '+(t.alt_mobile||'—')+' → '+(a||'removed'));
+    if((t.email||'')!==em)ch.push('Email '+(t.email||'—')+' → '+(em||'removed'));
+    if(!ch.length){var x0=document.getElementById('modal-mobile-edit');if(x0)x0.remove();return;}
+    var tl=[...(await _freshTimeline(id,t)),{action:'Contact Details Updated',by:currentUser.name,at:new Date().toISOString(),note:ch.join(' | ')}];
+    var body={mobile:m,alt_mobile:a||null,email:em||null,timeline:tl,updated_at:new Date().toISOString()};
+    try{await sb('tickets','PATCH',body,'?id=eq.'+encodeURIComponent(id));}
+    catch(pe){
+      if(/email/i.test(String((pe&&pe.message)||pe))){delete body.email;await sb('tickets','PATCH',body,'?id=eq.'+encodeURIComponent(id));alert('Mobile numbers saved. Email could not be saved (email column missing in database).');}
+      else throw pe;
+    }
+    var lt=(allTickets||[]).find(function(x){return x.id===id;});if(lt){lt.mobile=m;lt.alt_mobile=a||null;if('email' in body)lt.email=em||null;lt.timeline=tl;}
+    var x1=document.getElementById('modal-mobile-edit');if(x1)x1.remove();
+    _rerenderPage();
+  }catch(e){
+    if(btn){btn.disabled=false;btn.textContent='Save';}
+    alert('Could not save. Please try again.\n'+(e&&e.message||''));
+  }
+}
 function ticketRow(t){
   const isCarryIn=t.service_type==='Carry In';
   const rowStyle=isCarryIn?'background:#ffedd5;':'';
   return `<tr style="${rowStyle}"><td onclick="viewTicket('${t.id}')" style="cursor:pointer;"><b style="color:#1d4ed8;">${t.id}</b>${t.se_call_id?`<div style="margin-top:3px;"><span style="display:inline-block;font-size:10px;font-weight:700;background:#f1f5f9;color:#0f172a;border:1px solid #94a3b8;border-radius:4px;padding:1px 5px;white-space:nowrap;" title="SE Call ID">SE: ${escHtml(t.se_call_id)}</span></div>`:''}</td><td onclick="viewTicket('${t.id}')" style="cursor:pointer;">${t.cname||'-'}</td>
-    <td><a href="tel:${t.mobile}" class="clickable-phone">📞 ${t.mobile||'-'}</a> <a href="https://wa.me/91${(t.mobile||'').replace(/\D/g,'')}" target="_blank" style="color:#25D366;font-size:13px;text-decoration:none;" title="WhatsApp">💬</a></td>
+    <td><a href="tel:${t.mobile}" class="clickable-phone">📞 ${t.mobile||'-'}</a> <a href="https://wa.me/91${(t.mobile||'').replace(/\D/g,'')}" target="_blank" style="color:#25D366;font-size:13px;text-decoration:none;" title="WhatsApp">💬</a>${_canEditMobile()?` <button onclick="event.stopPropagation();openMobileEdit('${t.id}')" title="Edit mobile numbers" style="border:none;background:none;cursor:pointer;font-size:12px;padding:0 2px;">✏️</button>`:''}${t.alt_mobile?`<div style="font-size:11px;color:var(--text-muted);margin-top:2px;">📞 ${escHtml(t.alt_mobile)}</div>`:''}</td>
     <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${t.area||''}${t.pin?(' - '+t.pin):''}">${t.area||'-'}${t.pin?` <span style="color:var(--text-muted);font-size:11px;">(${t.pin})</span>`:''}</td>
     <td>${t.model||'-'}</td><td>${t.serial||'-'}</td>
     <td style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${t.problem||''}">${t.problem||'-'}</td>
@@ -6235,7 +6290,9 @@ async function renderMyCalls(){
     let _psEarly=null;try{_psEarly=JSON.parse(localStorage.getItem('punch_'+currentUser.user_id)||'null');}catch(e){}
     const _punchP=(!_psEarly||!_psEarly.punched_in)?sb('punch_logs','GET',null,'?eng_id=eq.'+encodeURIComponent(engId)+'&punch_in_date=eq.'+_todayEarly+'&status=eq.active&limit=1').catch(function(){return null;}):null;
     const _logsP=(_psEarly&&_psEarly.punched_in)?sb('work_logs','GET',null,'?eng_id=eq.'+encodeURIComponent(engId)+'&log_date=eq.'+_todayEarly+'&order=from_time.desc&limit=50').catch(function(){return null;}):null;
-    const tickets=await sb('tickets','GET',null,`?assigned_to=eq.${engId}&select=id,assigned_name,created_at,cname,mobile,alt_mobile,model,serial,problem,status,priority,call_type,service_type,se_call_id,tat_date,address,area,city,state,pin,planned_date,sequence_no,remarks,updated_at&order=created_at.desc`);
+    let tickets;
+    try{tickets=await sb('tickets','GET',null,`?assigned_to=eq.${engId}&select=id,email,wc_type,page_count,page_count_skip_reason,assigned_name,created_at,cname,mobile,alt_mobile,model,serial,problem,status,priority,call_type,service_type,se_call_id,tat_date,address,area,city,state,pin,planned_date,sequence_no,remarks,updated_at&order=created_at.desc`);}
+    catch(_e){tickets=await sb('tickets','GET',null,`?assigned_to=eq.${engId}&select=id,assigned_name,created_at,cname,mobile,alt_mobile,model,serial,problem,status,priority,call_type,service_type,se_call_id,tat_date,address,area,city,state,pin,planned_date,sequence_no,remarks,updated_at&order=created_at.desc`);}
     window._myCallsTickets=tickets;
     // only calls still open can show a 'previous location' button — looking up the serial history of an
     // engineer's ENTIRE call history (1000+ calls) made this page very slow to open
@@ -6402,6 +6459,9 @@ async function renderMyCalls(){
                   <div>📞 <a href="tel:${t.mobile}" style="color:#1d4ed8;font-weight:600;">${t.mobile||'-'}</a>${t.mobile?` <a href="https://wa.me/91${(t.mobile||'').replace(/\D/g,'')}" target="_blank" style="color:#25D366;margin-left:4px;">💬</a>`:''}</div>
                   <div>⏱ TAT: ${mcTatHtml(t)}</div>
                   ${t.alt_mobile?`<div style="grid-column:1/-1;">📞 Alt: <a href="tel:${t.alt_mobile}" style="color:#1d4ed8;font-weight:600;">${t.alt_mobile}</a> <a href="https://wa.me/91${(t.alt_mobile||'').replace(/\D/g,'')}" target="_blank" style="color:#25D366;margin-left:4px;">💬</a></div>`:''}
+                  ${t.email?`<div style="grid-column:1/-1;">✉️ <b style="color:var(--text);">${escHtml(t.email)}</b></div>`:''}
+                  ${(!isClosed&&(t.se_call_id||['Warranty','Warranty Repeat','AMC'].includes(t.call_type||'')))?`<div style="grid-column:1/-1;">🔖 SE ID: <b style="color:var(--text);">${t.se_call_id?escHtml(t.se_call_id):'—'}</b> <button class="btn btn-outline btn-sm" style="padding:1px 8px;font-size:11px;border-color:#f59e0b;color:#b45309;" onclick="event.stopPropagation();openSeChange('${t.id}')">${t.se_call_id?'✏️ Change':'➕ Add'}</button></div>`:''}
+                  ${t.page_count!=null?`<div style="grid-column:1/-1;">📄 Page Count: <b style="color:var(--text);">${t.page_count}</b></div>`:''}
                 </div>
                 ${(t.address||t.area||t.city)?`<div onclick="var el=document.getElementById('addr-${t.id}');if(el)el.style.display=el.style.display==='none'?'block':'none';" style="cursor:pointer;display:inline-flex;align-items:center;gap:4px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:4px 10px;font-size:12px;font-weight:700;color:#166534;margin-bottom:8px;">📍 Address <span style="font-size:9px;">▼</span></div>
                 <div id="addr-${t.id}" style="display:none;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:12px;color:#166534;">
@@ -7658,14 +7718,14 @@ async function viewTicket(id,autoPrint=false){
       <div><h3 style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">CUSTOMER</h3>
         <div style="font-size:13px;line-height:1.9;"><b>${t.cname}</b><br>
         📞 <a href="tel:${t.mobile}" class="clickable-phone">${t.mobile}</a> <a href="https://wa.me/91${(t.mobile||'').replace(/\D/g,'')}" target="_blank" style="color:#25D366;font-size:13px;font-weight:600;text-decoration:none;">💬 WA</a>${t.alt_mobile?' | 📞 <a href="tel:'+t.alt_mobile+'" class="clickable-phone">'+t.alt_mobile+'</a> <a href="https://wa.me/91'+t.alt_mobile.replace(/\D/g,'')+'" target="_blank" style="color:#25D366;font-size:13px;text-decoration:none;">💬</a>':''}<br>
-        📍 ${t.address||''}${t.area?', '+t.area:''}<br>${t.city||''}${t.pin?' — '+t.pin:''}</div>
+        ${t.email?'✉️ <a href="mailto:'+escHtml(t.email)+'">'+escHtml(t.email)+'</a><br>':''}📍 ${t.address||''}${t.area?', '+t.area:''}<br>${t.city||''}${t.pin?' — '+t.pin:''}</div>
       </div>
       <div><h3 style="font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px;">CALL INFO</h3>
         <div style="font-size:13px;line-height:1.9;">Model: <b>${t.model}</b><br>Serial: <b>${t.serial}</b> ${(t.serial||'').startsWith('NO-SN-')?`<button class="btn btn-outline btn-sm" style="padding:1px 8px;font-size:11px;" onclick="openSerialEditModal('${t.id}')">✏️ Edit</button>`:''}<br>
         Type: ${t.call_type} | ${t.service_type}${isOOC?' <span style="color:#dc2626;font-weight:700;font-size:11px;background:#fee2e2;padding:1px 6px;border-radius:4px;">⚠️ OUT OF COVERAGE</span>':''}<br>
         SE Call ID: ${t.se_call_id?'<b>'+escHtml(t.se_call_id)+'</b>':'<span style="color:var(--text-muted);">—</span>'} <button class="btn btn-outline btn-sm" style="padding:1px 8px;font-size:11px;border-color:#f59e0b;color:#b45309;" onclick="openSeChange('${t.id}')">${t.se_call_id?'✏️ Change':'➕ Add'}</button><br>
         ${_seHistoryHtml(t)}
-        ${t.wc_type==='CSP'?(t.page_count!=null?'Page Count: <b>'+t.page_count+'</b><br>':(t.page_count_skip_reason?'Page Count: <b style="color:#b45309;">Skipped</b> — '+escHtml(t.page_count_skip_reason)+'<br>':'')):''}
+        ${(t.page_count!=null&&t.page_count!=='')?'📄 Page Count: <b>'+t.page_count+'</b><br>':(t.page_count_skip_reason?'📄 Page Count: <b style="color:#b45309;">Skipped</b> — '+escHtml(t.page_count_skip_reason)+'<br>':'')}
         Engineer: <b>${t.assigned_name||'<span style="color:var(--danger);">Unassigned</span>'}</b><br>
         Status: ${statusBadge(t.status)}</div>
       </div>
@@ -8513,8 +8573,10 @@ function _seHistoryHtml(t){
   }).join('');
   return '<div style="margin:2px 0 4px;"><span style="font-size:10px;font-weight:700;color:#9ca3af;">SE ID HISTORY</span>'+rows+'</div>';
 }
-function openSeChange(id){
-  var t=(allTickets||[]).find(function(x){return x.id===id;});if(!t)return;
+async function openSeChange(id){
+  var t=(allTickets||[]).find(function(x){return x.id===id;});
+  if(!t){try{t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];}catch(e){}}
+  if(!t)return;
   var ex=document.getElementById('modal-se-change');if(ex)ex.remove();
   var ov=document.createElement('div');ov.id='modal-se-change';ov.className='modal-overlay';
   ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:440px;"><div class="modal-header"><h2>🔖 '+(t.se_call_id?'Change':'Add')+' SE Call ID</h2><button class="close-btn" onclick="document.getElementById(\'modal-se-change\').remove()">✕</button></div>'
@@ -8559,7 +8621,7 @@ async function saveSeChange(id){
     var m=document.getElementById('modal-se-change');if(m)m.remove();
     alert('✅ SE Call ID updated.');
     if(typeof viewTicket==='function'&&document.getElementById('modal-ticket')&&!document.getElementById('modal-ticket').classList.contains('hidden'))viewTicket(id);
-    if(currentPage==='tickets')renderTickets();
+    if(currentPage==='tickets')renderTickets();else if(currentPage==='my-calls')renderMyCalls();
   }catch(e){
     if(btn){btn.disabled=false;btn.textContent='Save';}
     alert('Could not save. Please try again.\n'+(e&&e.message||''));
@@ -10938,7 +11000,7 @@ async function _doSaveEngUpdate(data,id,tl,origStatus,currentSpares,isManualTime
         if(_msg.indexOf('attachments')!==-1)delete data.attachments;
         if(_msg.indexOf('payment_mode')!==-1)delete data.payment_mode;
         if(_msg.indexOf('payment_splits')!==-1)delete data.payment_splits;
-        if(_msg.indexOf('page_count')!==-1){delete data.page_count;delete data.page_count_skip_reason;}
+        if(_msg.indexOf('page_count')!==-1){delete data.page_count;delete data.page_count_skip_reason;alert('⚠️ Page Count save nathi thayu — database ma page_count column nathi. Admin ne kaho SQL run kare (page-count-columns.sql).');}
         if(_msg.indexOf('condition_type')!==-1)delete data.condition_type;
         if(_msg.indexOf('condition_photos')!==-1)delete data.condition_photos;
         await sb('tickets','PATCH',data,`?id=eq.${id}`);
@@ -18079,7 +18141,7 @@ function _csSheetHTML(t,bw){
    +'<div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid var(--b);padding-bottom:2mm;margin-bottom:3mm"><div style="font-size:9px;font-weight:600;line-height:1.4">101, Shivalik-10, Opp. SBI Zonal Office, S.M. Road, Ambawadi, Ahmedabad-380015<br><b>Call: 079-26306293/94 | +91 9574004969</b></div>'
    +'<div style="text-align:right"><div style="font-size:13px;font-weight:900;color:var(--b)">SERVICE JOB SHEET <span style="font-size:9px;font-weight:700;border:1px solid #333;padding:1px 5px;border-radius:3px;margin-left:4px;color:#000">'+(bw?'OFFICE RECORD COPY':'COMPLETION COPY')+'</span></div>'
    +'<div style="margin-top:2px"><span style="display:inline-block;border:2px solid var(--r);color:var(--r);font-weight:900;font-size:14px;padding:1px 8px;border-radius:4px">'+E(t.ticket_no||t.id)+'</span></div><div style="font-size:9.5px">Date: <b>'+_csFmt(when)+'</b> &nbsp;|&nbsp; Visit Type: <b>On Site</b></div></div></div>'
-   +'<div class="sec"><div class="st">Customer</div><div class="sb" style="grid-template-columns:1fr 1fr;align-items:start"><div style="display:grid;gap:5px"><div class="il big"><span class="l">Name</span><span class="v">'+E(t.cname)+'</span></div><div class="il big"><span class="l">Mobile</span><span class="v">'+E(t.mobile)+'</span></div></div><div class="il" style="align-items:flex-start;min-height:30px"><span class="l">Address</span><span class="v" style="font-size:9.5px">'+E([t.address,t.area].filter(Boolean).join(', '))+'</span></div></div></div>'
+   +'<div class="sec"><div class="st">Customer</div><div class="sb" style="grid-template-columns:1fr 1fr;align-items:start"><div style="display:grid;gap:5px"><div class="il big"><span class="l">Name</span><span class="v">'+E(t.cname)+'</span></div><div class="il big"><span class="l">Mobile</span><span class="v">'+E(t.mobile)+(t.alt_mobile?' / '+E(t.alt_mobile):'')+'</span></div>'+(t.email?'<div class="il"><span class="l">Email</span><span class="v">'+E(t.email)+'</span></div>':'')+'</div><div class="il" style="align-items:flex-start;min-height:30px"><span class="l">Address</span><span class="v" style="font-size:9.5px">'+E([t.address,t.area].filter(Boolean).join(', '))+'</span></div></div></div>'
    +'<div class="sec"><div class="st">Product</div><div class="sb" style="grid-template-columns:1.3fr 1fr 1fr;align-items:end"><div class="il big"><span class="l">Model</span><span class="v">'+E(t.model)+'</span></div><div class="il big"><span class="l">Serial</span><span class="v">'+E(t.serial)+'</span></div><div class="il big"><span class="l">Call Type</span><span class="v">'+E(t.call_type)+'</span></div></div></div>'
    +'<div class="sec"><div class="st">Problem &amp; Work Done</div><div class="sb" style="grid-template-columns:1fr;gap:6px"><div class="il"><span class="l">Problem</span><span class="v">'+E(t.problem)+'</span></div><div class="il" style="align-items:flex-start"><span class="l">Work Done</span><span class="v" style="font-size:10px;font-weight:600">'+E(t.work_done||'-')+'</span></div><div class="il"><span class="l">Call Status</span><span class="v">'+(rejected?'Closed — Customer Rejected Estimate':'Closed — Work Completed')+'</span></div></div></div>'
    +'<div class="sec"><div class="st">Parts Replaced &amp; Charges</div><div class="sb" style="display:block"><table><thead><tr><th style="width:6%">No.</th><th style="width:22%">Part Code</th><th style="width:36%">Part Description</th><th style="width:8%">Qty</th><th style="width:13%">Unit Price</th><th style="width:15%">Total Price</th></tr></thead><tbody>'+rows+'<tr class="gt"><td colspan="5" style="text-align:right">Grand Total</td><td class="r">'+money(grand)+'</td></tr></tbody></table></div></div>'
@@ -18325,7 +18387,7 @@ th{background:#d4d4d4}.pt th{font-size:8.5px;text-transform:uppercase;letter-spa
     <div style="margin-top:3px;display:flex;align-items:center;justify-content:flex-end;gap:5px;font-size:9px;font-weight:700;">No. of Pages (Job Sheet): <span style="display:inline-block;width:34mm;height:6.5mm;border:1.4px solid #000;border-radius:2px;"></span></div></div></div>
   ${isOOC?`<div class="void">⚠️ WARRANTY VOID — ${E(t.coverage_remark||'')}</div>`:''}
   <div class="sec"><div class="st">Customer</div><div class="sb g2" style="align-items:start">
-   <div style="display:grid;gap:5px"><div class="il big"><span class="l">Name</span><span class="val">${E(t.cname)}</span></div><div class="il big"><span class="l">Mobile</span><span class="val">${E(t.mobile)}${t.alt_mobile?' / '+E(t.alt_mobile):''}</span></div></div>
+   <div style="display:grid;gap:5px"><div class="il big"><span class="l">Name</span><span class="val">${E(t.cname)}</span></div><div class="il big"><span class="l">Mobile</span><span class="val">${E(t.mobile)}${t.alt_mobile?' / '+E(t.alt_mobile):''}</span></div>${t.email?`<div class="il"><span class="l">Email</span><span class="val">${E(t.email)}</span></div>`:''}</div>
    <div class="il" style="align-items:flex-start;min-height:34px"><span class="l">Address</span><span class="val" style="font-size:9.5px">${E(t.address)}${t.area?', '+E(t.area):''}${(t.city||t.pin)?', '+E(t.city||'')+' — '+E(t.pin||''):''}</span></div>
   </div></div>
   <div class="sec"><div class="st">Product</div><div class="sb" style="grid-template-columns:1.3fr 1fr 1fr;align-items:end">
