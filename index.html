@@ -3823,6 +3823,7 @@ async function loadMasterData(){
 
 // NAVIGATE
 async function navigate(page){
+  if(page!=='inventory'){window._invState=null;window._invCurTab=null;} // leaving Inventory: next visit starts clean
   if(!currentUser){
     var ls=document.getElementById('login-screen');
     if(ls)ls.style.display='flex';
@@ -5396,26 +5397,32 @@ function doPunchOut(){
   if(currentUser.role==='engineer'){
     const engId=currentUser.eng_id||currentUser.user_id;
     const nowDate=new Date().toLocaleDateString('en-CA');
-    // KM CATCH-UP — final safety net: if an arrival KM was skipped at some
-    // call's "Reached Location" and never picked up (no next call, no Return
-    // to Office/Home either), it becomes MANDATORY now — no skip option.
+    // KM at punch-out is asked ONCE. A skipped arrival KM and a missing closing KM used to be asked one after the
+    // other (two odometer photos for the same moment). Now the single closing photo covers both; the old
+    // "arrival" prompt only remains when there is no opening/closing to attach it to.
     const _skipKey='kmSkip_'+engId+'_'+nowDate;
     const _skipTicket=localStorage.getItem(_skipKey);
-    if(_skipTicket){
-      openKmCapture({type:'arrival',ticketId:(_skipTicket==='1'?null:_skipTicket),onDone:function(){localStorage.removeItem(_skipKey);doPunchOut();}});
-      return;
-    }
-    // KM TRACKING — engineer returning home directly: capture Closing KM before punch out
-    // (skipped automatically if Reached Office/Home already captured it, or no travel happened today)
-    // Also catches a Reached Office/Home closing photo that was itself skipped — mandatory here.
     kmTodayLogs().then(function(logs){
-      // Need a closing if the day has an opening AND the latest KM entry is not
-      // already a closing (covers direct-home after an afternoon trip too).
       var last=logs&&logs.length?logs[logs.length-1]:null;
-      var needClosing=logs&&logs.some(function(l){return l.entry_type==='opening';})&&last&&last.entry_type!=='closing';
+      var hasOpening=!!(logs&&logs.some(function(l){return l.entry_type==='opening';}));
+      var needClosing=hasOpening&&last&&last.entry_type!=='closing';
+      if(_skipTicket){
+        if(hasOpening&&last&&last.entry_type==='closing'){
+          localStorage.removeItem(_skipKey); // stale: a later closing reading already exists
+        }else if(needClosing){
+          openKmCapture({type:'closing',ticketId:null,onDone:function(){localStorage.removeItem(_skipKey);startPunchOutDailyReport(ps,key);}});
+          return;
+        }else{
+          openKmCapture({type:'arrival',ticketId:(_skipTicket==='1'?null:_skipTicket),onDone:function(){localStorage.removeItem(_skipKey);doPunchOut();}});
+          return;
+        }
+      }
       if(needClosing){openKmCapture({type:'closing',ticketId:null,onDone:function(){startPunchOutDailyReport(ps,key);}});}
       else startPunchOutDailyReport(ps,key);
-    }).catch(function(){startPunchOutDailyReport(ps,key);});
+    }).catch(function(){
+      if(_skipTicket){openKmCapture({type:'arrival',ticketId:(_skipTicket==='1'?null:_skipTicket),onDone:function(){localStorage.removeItem(_skipKey);doPunchOut();}});}
+      else startPunchOutDailyReport(ps,key);
+    });
     return;
   }
   // Show punch out modal
@@ -9278,6 +9285,8 @@ async function openEngUpdate(id){
   // Inventory otherwise, so allInventory could be empty here.
   if(_invP) allInventory=await _invP;
   window._currentUpdateTicket=t;
+  window._sameSiteFor=null;
+  try{window._sameSiteFor=await _sameSiteInfo(t);}catch(e){}
   // On Site: the part can be sitting in the assigned engineer's OWN bag
   // even if company inventory shows 0 — a part fully in the bag is ready to
   // fit, not "out of stock". Prefetch it (keyed by inventory part_id) so
@@ -9370,6 +9379,8 @@ async function openEngUpdate(id){
       // customer approves but the part isn't in stock, so the engineer's next
       // action is genuinely a NEW visit the following day, not "resume" the
       // old one.
+      const _ssHere=!!(window._sameSiteFor&&window._sameSiteFor.sameSite&&window._sameSiteFor.ticketId===t.id);
+      const _ssFrom=_ssHere?window._sameSiteFor.from:'';
       const evAll=[];
       vsEntries.forEach(e=>{if(e&&e.at)evAll.push({t:new Date(e.at).getTime(),kind:'visitstart'});});
       vsStops.forEach(e=>{if(e&&e.at)evAll.push({t:new Date(e.at).getTime(),kind:'visitstop'});});
@@ -9389,8 +9400,9 @@ async function openEngUpdate(id){
         return `<div style="background:#fef9c3;border:1.5px solid #fbbf24;border-radius:10px;padding:12px;margin-bottom:12px;">
           <div style="font-size:13px;font-weight:700;color:#92400e;margin-bottom:8px;">${label}</div>
           ${sessInfo}
+          ${_ssHere?`<div style="font-size:12px;color:#166534;margin-bottom:6px;">📍 Same place as ${_ssFrom} — no travel needed.</div>`:''}
           <div style="display:flex;gap:8px;">
-            <button onclick="doVisitStart('${t.id}')" style="flex:1;background:#f59e0b;color:#fff;border:none;border-radius:8px;padding:10px;font-size:13px;font-weight:700;cursor:pointer;">🚗 Visit Start</button>
+            ${_ssHere?'':`<button onclick="doVisitStart('${t.id}')" style="flex:1;background:#f59e0b;color:#fff;border:none;border-radius:8px;padding:10px;font-size:13px;font-weight:700;cursor:pointer;">🚗 Visit Start</button>`}
             <button onclick="doWorkStart('${t.id}')" style="flex:1;background:#059669;color:#fff;border:none;border-radius:8px;padding:10px;font-size:13px;font-weight:700;cursor:pointer;">🔧 Work Start</button>
           </div>
         </div>`;
@@ -9412,8 +9424,8 @@ async function openEngUpdate(id){
           </div>
         </div>`;
       } else {
-        return `<div style="display:flex;gap:10px;margin-bottom:12px;">
-          <button onclick="doVisitStart('${t.id}')" style="flex:1;background:#f59e0b;color:#fff;border:none;border-radius:10px;padding:12px;font-size:14px;font-weight:700;cursor:pointer;">🚗 Visit Start</button>
+        return `${_ssHere?`<div style="font-size:12px;color:#166534;margin-bottom:6px;">📍 Same place as ${_ssFrom} — no travel needed, just start work.</div>`:''}<div style="display:flex;gap:10px;margin-bottom:12px;">
+          ${_ssHere?'':`<button onclick="doVisitStart('${t.id}')" style="flex:1;background:#f59e0b;color:#fff;border:none;border-radius:10px;padding:12px;font-size:14px;font-weight:700;cursor:pointer;">🚗 Visit Start</button>`}
           <button onclick="doWorkStart('${t.id}')" style="flex:1;background:#059669;color:#fff;border:none;border-radius:10px;padding:12px;font-size:14px;font-weight:700;cursor:pointer;">🔧 Work Start</button>
         </div>`;
       }
@@ -11134,7 +11146,40 @@ function _tgNotifyClose(id,t,data,status,spares){
 }
 
 // INVENTORY
+// Inventory keeps its search / filters / tab when it re-draws itself after an edit, issue, purchase etc.
+// They reset only when you leave Inventory (another page) and come back, or clear them yourself.
 async function renderInventory(tab){
+  var pc=document.getElementById('page-content');
+  var st=null;
+  try{
+    if(pc&&pc.querySelector('#inv-tab-content, #inv-search')){
+      var vals={};
+      pc.querySelectorAll('input[id],select[id]').forEach(function(el){
+        if(el.type==='checkbox'||el.type==='radio'||el.type==='file'||el.type==='button')return;
+        if(el.id&&el.id.indexOf('inv-')===0)vals[el.id]=el.value;
+      });
+      st={tab:window._invCurTab||'stock',vals:vals};
+      window._invState=st;
+    }else if(window._invState){st=window._invState;} // a re-draw is already in progress (page shows "Loading...")
+  }catch(e){}
+  if(!tab&&st)tab=st.tab;
+  tab=tab||'stock';
+  window._invCurTab=tab;
+  await _renderInventoryCore(tab);
+  try{
+    if(st&&st.tab===tab){
+      var host=document.getElementById('page-content');
+      Object.keys(st.vals).forEach(function(id){
+        var el=host&&host.querySelector('#'+id);
+        if(!el||el.value===st.vals[id])return;
+        el.value=st.vals[id];
+        if(el.tagName!=='SELECT')el.dispatchEvent(new Event('input',{bubbles:true}));
+        el.dispatchEvent(new Event('change',{bubbles:true}));
+      });
+    }
+  }catch(e){}
+}
+async function _renderInventoryCore(tab){
   tab=tab||'stock';
   document.getElementById('page-content').innerHTML='<div class="loading">Loading...</div>';
   try{
@@ -19134,6 +19179,36 @@ async function saveBackdateClose(ticketId){
 // ────────────────────────────────────────────────────────────────
 
 // Visit Start - starts traveling log
+// "Add Product (Same Customer)": calls of one customer visit share a group_id. If the engineer is already AT that
+// place today (reached / working / held on a sibling call) and has not travelled elsewhere since, the new call needs
+// no Visit Start and no arrival KM — only Work Start.
+async function _sameSiteInfo(t){
+  const no={sameSite:false,ticketId:t&&t.id};
+  try{
+    if(!t||t.service_type!=='On Site'||!currentUser||currentUser.role!=='engineer'||!t.group_id)return no;
+    const today=new Date().toLocaleDateString('en-CA');
+    const me=currentUser.name;
+    const sibs=await sb('tickets','GET',null,'?group_id=eq.'+encodeURIComponent(t.group_id)+'&id=neq.'+encodeURIComponent(t.id)+'&select=id,assigned_name,status,timeline');
+    let best=null;
+    (sibs||[]).forEach(function(s){
+      if(s.assigned_name&&s.assigned_name!==me)return;
+      let tl=s.timeline;if(typeof tl==='string'){try{tl=JSON.parse(tl);}catch(e){tl=[];}}
+      (tl||[]).forEach(function(e){
+        if(!e||!e.at||e.by!==me)return;
+        if(new Date(e.at).toLocaleDateString('en-CA')!==today)return;
+        const a=String(e.action||'');
+        if(!/^(Reached Location|Work Started|Work on Hold|Same Site Visit|Updated)/i.test(a))return;
+        if(!best||new Date(e.at)>new Date(best.at))best={at:e.at,id:s.id};
+      });
+    });
+    if(!best)return no;
+    const ids=[t.id].concat((sibs||[]).map(function(x){return x.id;}));
+    const eid=currentUser.eng_id||currentUser.user_id;
+    const lg=await sb('work_logs','GET',null,'?eng_id=eq.'+encodeURIComponent(eid)+'&log_date=eq.'+today+'&log_type=eq.travel&order=created_at.desc&limit=1&select=ticket_id,created_at');
+    if(lg&&lg[0]&&ids.indexOf(lg[0].ticket_id)<0&&new Date(lg[0].created_at)>new Date(best.at))return no; // he has left for another place
+    return {sameSite:true,ticketId:t.id,from:best.id};
+  }catch(e){return no;}
+}
 async function doVisitStart(ticketId){
   const now=new Date();
   const timeNow=now.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
@@ -19450,7 +19525,8 @@ async function doWorkStart(ticketId){
     // hasn't already skipped — we just defer the arrival KM to the NEXT call's
     // Visit Start (travel start), where it is mandatory, by setting the same
     // skip flag. So Work Start is never blocked, yet the KM is still collected.
-    if(currentUser.role==='engineer'&&t&&t.service_type==='On Site'&&isFieldRequired('call_close','km_arrival_photo')){
+    var _wsSame=null;try{_wsSame=await _sameSiteInfo(t);}catch(e){}
+    if(currentUser.role==='engineer'&&t&&t.service_type==='On Site'&&!(_wsSame&&_wsSame.sameSite)&&isFieldRequired('call_close','km_arrival_photo')){
       try{
         var _skipKey='kmSkip_'+(currentUser.eng_id||currentUser.user_id)+'_'+dateIn;
         if(!localStorage.getItem(_skipKey)){
@@ -19463,7 +19539,7 @@ async function doWorkStart(ticketId){
     }
 
     const sessionNo=(t?.timeline||[]).filter(e=>e.action&&e.action.includes('Work Start')).length+1;
-    const tl=[...(t?.timeline||[]),{action:'Work Started',by:currentUser.name,at:now.toISOString(),note:`Session ${sessionNo}: Time In: ${timeIn}`}];
+    const tl=[...(t?.timeline||[]),...((_wsSame&&_wsSame.sameSite)?[{action:'Same Site Visit',by:currentUser.name,at:now.toISOString(),note:'Already at the customer place for '+_wsSame.from+' — no separate travel / arrival KM.'}]:[]),{action:'Work Started',by:currentUser.name,at:now.toISOString(),note:`Session ${sessionNo}: Time In: ${timeIn}`}];
     const wsPatch={status:'In Progress',timeline:tl,updated_at:now.toISOString()};
     if(!t?.visit_in){wsPatch.visit_date=dateIn;wsPatch.visit_in=timeIn;}
     await sb('tickets','PATCH',wsPatch,`?id=eq.${ticketId}`);
