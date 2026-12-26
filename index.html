@@ -2073,6 +2073,7 @@ function downloadReport(type){
         'Meter Start':t.meter_start||'',
         'Meter End':t.meter_end||'',
         'SE Call ID':t.se_call_id||'',
+        'Page Count':(t.page_count!=null?t.page_count:''),
         'Parts Used':partsNames,
         'Parts ₹':partsTotal.toFixed(2),
         'Service/Labour ₹':svc.toFixed(2),
@@ -5955,6 +5956,47 @@ function ticketPagerHtml(info){
 function _canEditMobile(){
   return !!currentUser&&(currentUser.role==='admin'||currentUser.role==='work_controller'||currentUser.role_type==='work_controller'||window._isCspMgr);
 }
+async function openPageCountEdit(id){
+  if(!_canEditMobile())return;
+  var t=(allTickets||[]).find(function(x){return x.id===id;});
+  if(!t){try{t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];}catch(e){}}
+  if(!t)return;
+  var ex=document.getElementById('modal-pc-edit');if(ex)ex.remove();
+  var ov=document.createElement('div');ov.id='modal-pc-edit';ov.className='modal-overlay';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:380px;"><div class="modal-header"><h2>📄 Page Count</h2><button class="close-btn" onclick="document.getElementById(\'modal-pc-edit\').remove()">✕</button></div>'
+   +'<div class="modal-body" style="padding:16px;display:flex;flex-direction:column;gap:10px;">'
+   +'<div style="font-size:12px;color:#374151;"><b>'+escHtml(t.id)+'</b> — '+escHtml(t.cname||'')+'</div>'
+   +'<div><label style="font-size:12px;font-weight:700;">Page Count (counter reading)</label><input type="number" id="pc-val" min="0" value="'+(t.page_count!=null?t.page_count:'')+'" placeholder="e.g. 1250 (0 = blank machine)" style="width:100%;border:1.5px solid #c4b5fd;border-radius:8px;padding:9px 12px;font-size:14px;box-sizing:border-box;"></div>'
+   +'<div style="font-size:11px;color:#6b7280;">Enter the reading from the job sheet. The change is saved in the call history.</div></div>'
+   +'<div class="modal-footer" style="display:flex;gap:8px"><button class="btn btn-outline" onclick="document.getElementById(\'modal-pc-edit\').remove()">Cancel</button><button class="btn btn-primary" id="pc-save">Save</button></div></div>';
+  document.body.appendChild(ov);
+  document.getElementById('pc-save').onclick=function(){savePageCountEdit(id);};
+  setTimeout(function(){var i=document.getElementById('pc-val');if(i)i.focus();},100);
+}
+async function savePageCountEdit(id){
+  var btn=document.getElementById('pc-save');
+  var v=(document.getElementById('pc-val').value||'').trim();
+  if(v===''||!/^\d+$/.test(v)){alert('Please enter the page count as a number (0 for a blank machine).');return;}
+  var n=parseInt(v,10);
+  if(btn){btn.disabled=true;btn.textContent='Saving…';}
+  try{
+    var t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];if(!t)throw new Error('Call not found');
+    var tl=[...(await _freshTimeline(id,t)),{action:'Page Count Updated',by:currentUser.name,at:new Date().toISOString(),note:'Page Count '+(t.page_count!=null?t.page_count:'—')+' → '+n}];
+    try{await sb('tickets','PATCH',{page_count:n,page_count_skip_reason:null,timeline:tl,updated_at:new Date().toISOString()},'?id=eq.'+encodeURIComponent(id));}
+    catch(pe){
+      if(/page_count/i.test(String((pe&&pe.message)||pe))){if(btn){btn.disabled=false;btn.textContent='Save';}alert('⚠️ Page Count cannot be saved: the page_count column is missing in the database.\n\nPlease run page-count-columns.sql in the Supabase SQL Editor once, then try again.');return;}
+      throw pe;
+    }
+    var lt=(allTickets||[]).find(function(x){return x.id===id;});if(lt){lt.page_count=n;lt.page_count_skip_reason=null;lt.timeline=tl;}
+    var m=document.getElementById('modal-pc-edit');if(m)m.remove();
+    var mt=document.getElementById('modal-ticket');
+    if(mt&&!mt.classList.contains('hidden'))viewTicket(id);
+    if(currentPage==='tickets')renderTickets();
+  }catch(e){
+    if(btn){btn.disabled=false;btn.textContent='Save';}
+    alert('Could not save. Please try again.\n'+(e&&e.message||''));
+  }
+}
 async function openMobileEdit(id){
   if(!_canEditMobile())return;
   var t=(allTickets||[]).find(function(x){return x.id===id;});
@@ -7725,7 +7767,7 @@ async function viewTicket(id,autoPrint=false){
         Type: ${t.call_type} | ${t.service_type}${isOOC?' <span style="color:#dc2626;font-weight:700;font-size:11px;background:#fee2e2;padding:1px 6px;border-radius:4px;">⚠️ OUT OF COVERAGE</span>':''}<br>
         SE Call ID: ${t.se_call_id?'<b>'+escHtml(t.se_call_id)+'</b>':'<span style="color:var(--text-muted);">—</span>'} <button class="btn btn-outline btn-sm" style="padding:1px 8px;font-size:11px;border-color:#f59e0b;color:#b45309;" onclick="openSeChange('${t.id}')">${t.se_call_id?'✏️ Change':'➕ Add'}</button><br>
         ${_seHistoryHtml(t)}
-        ${(t.page_count!=null&&t.page_count!=='')?'📄 Page Count: <b>'+t.page_count+'</b><br>':(t.page_count_skip_reason?'📄 Page Count: <b style="color:#b45309;">Skipped</b> — '+escHtml(t.page_count_skip_reason)+'<br>':'')}
+        ${(t.wc_type==='CSP'||(t.page_count!=null&&t.page_count!==''))?('📄 Page Count: '+((t.page_count!=null&&t.page_count!=='')?'<b>'+t.page_count+'</b>':(t.page_count_skip_reason?'<b style="color:#b45309;">Skipped</b> — '+escHtml(t.page_count_skip_reason):'<span style="color:var(--text-muted);">— not entered</span>'))+(_canEditMobile()?' <button class="btn btn-outline btn-sm" style="padding:1px 8px;font-size:11px;border-color:#7c3aed;color:#6d28d9;" onclick="openPageCountEdit(\''+t.id+'\')">'+((t.page_count!=null&&t.page_count!=='')?'✏️ Edit':'➕ Add')+'</button>':'')+'<br>'):''}
         Engineer: <b>${t.assigned_name||'<span style="color:var(--danger);">Unassigned</span>'}</b><br>
         Status: ${statusBadge(t.status)}</div>
       </div>
