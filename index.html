@@ -499,7 +499,7 @@ tr:hover td{background:#f8fafc;}
       <h3 style="font-size:14px;font-weight:700;margin-bottom:10px;">🔧 Problem</h3>
       <div class="form-grid">
         <div class="form-group"><label>Problem <span class="req">*</span></label>
-          <div class="autocomplete-wrap"><input type="text" id="call-problem" placeholder="Type problem..." oninput="filterAC('prob-ac',this.value,allProblems.map(p=>p.problem),v=>{document.getElementById('call-problem').value=v;closeAllAC();})" onfocus="openAC('prob-ac')" autocomplete="off" onkeydown="acKeydown(event,'prob-ac')">
+          <div class="autocomplete-wrap"><input type="text" id="call-problem" placeholder="Type problem..." oninput="applyInstallRule(false);filterAC('prob-ac',this.value,allProblems.map(p=>p.problem),v=>{document.getElementById('call-problem').value=v;closeAllAC();applyInstallRule(false);})" onfocus="openAC('prob-ac')" onblur="applyInstallRule(false)" autocomplete="off" onkeydown="acKeydown(event,'prob-ac')">
           <div class="ac-list" id="prob-ac"></div></div>
         </div>
         <div class="form-group"><label>Condition</label><input type="text" id="call-condition"></div>
@@ -6609,6 +6609,7 @@ function myCallsShowMsc(){
 // NEW CALL
 async function openNewCall(){
   editingCallId=null;
+  window._instRule=null;{var _ib=document.getElementById('call-install-banner');if(_ib)_ib.style.display='none';}
   // Reload master data if empty
   if(!allBrands||!allBrands.length){
     await loadMasterData();
@@ -6788,6 +6789,7 @@ function selectCustomerForCall(serial,cname,mobile,address,model,alt,pin,city,ar
 function clearCustomerSearch(){document.getElementById('search-customer-q').value='';document.getElementById('customer-search-results').innerHTML='';}
 
 function handleCallTypeChange(){
+  if(!window._instApplying)applyInstallRule(true);
   const ct=document.getElementById('call-type').value;
   const isNW=ct==='Non-Warranty'||ct==='Non-Warranty Repeat'||ct==='Other';
   const row=document.getElementById('call-service-charges-row');
@@ -6802,6 +6804,7 @@ function handleCallTypeChange(){
 //    call is Non-Warranty family — never overwrites a charge the FOC
 //    re-repair flow has locked (setReRepairCharges disables the input).
 function applyModelServiceFields(){
+  applyInstallRule(false);
   var modelEl=document.getElementById('call-model');
   var svcTypeEl=document.getElementById('call-service-type');
   if(!modelEl||!svcTypeEl)return;
@@ -7080,7 +7083,7 @@ async function saveCall(){
     assigned_to:engId||null,assigned_name:engName||null,
     status:_needsVisitChargeApproval?'Pending Visit Charge Approval':(engId?'Assigned':'Pending Allocation'),
     warranty_coverage:isW?'Under Coverage':'NA',
-    spares:[],timeline:[{action:'Call Logged',by:currentUser.name,at:new Date().toISOString()}],
+    spares:[],timeline:[Object.assign({action:'Call Logged',by:currentUser.name,at:new Date().toISOString()},_installLogNote()?{note:_installLogNote()}:{})],
     updated_at:new Date().toISOString()
   };
   if(!ct){alert('⚠️ Call Type is required! Please select Warranty / Non-Warranty / AMC etc.');_savingCall=false;if(_saveBtn){_saveBtn.disabled=false;_saveBtn.textContent='💾 Save Call';}return;}
@@ -16974,13 +16977,13 @@ async function switchMasterTab(tab,el){
   }else if(tab==='models'){
     var brands,models;
     try{
-      [brands,models]=await Promise.all([sb('brands','GET',null,'?order=name'),sb('models','GET',null,'?order=model_no&select=id,model_no,model_name,brand_id,printer_type,sale_price,carry_in_charge,onsite_charge,onsite_applicable&limit=300')]);
+      [brands,models]=await Promise.all([sb('brands','GET',null,'?order=name'),sb('models','GET',null,'?order=model_no&select=id,model_no,model_name,brand_id,printer_type,sale_price,carry_in_charge,onsite_charge,onsite_applicable,install_rule&limit=2000')]);
     }catch(e){
       // carry_in_charge/onsite_charge/onsite_applicable columns not added to the
       // DB yet — fall back so the tab still loads; charges just show blank
       // until the migration runs.
       [brands,models]=await Promise.all([sb('brands','GET',null,'?order=name'),sb('models','GET',null,'?order=model_no&select=id,model_no,model_name,brand_id,printer_type,sale_price&limit=300')]);
-      models.forEach(function(m){m.carry_in_charge=null;m.onsite_charge=null;m.onsite_applicable=true;});
+      models.forEach(function(m){m.carry_in_charge=null;m.onsite_charge=null;m.onsite_applicable=true;m.install_rule=null;});
     }
     c.innerHTML=`<div class="card" style="margin-bottom:12px;"><h3 style="font-weight:700;margin-bottom:10px;font-size:14px;">Add Model</h3>
       <div class="master-add-row">
@@ -16990,14 +16993,15 @@ async function switchMasterTab(tab,el){
         <select id="new-model-type" style="max-width:130px;"><option value="">Type</option><option value="laser">🖨️ Laser</option><option value="inkjet">💧 Inkjet</option><option value="photo">📸 Photo</option><option value="scanner">🖷 Scanner</option><option value="camera">📷 Camera</option><option value="other">Other</option></select>
         <input type="number" id="new-model-price" placeholder="Sale Price ₹" style="max-width:110px;" min="0">
         <button class="btn btn-primary btn-sm" onclick="addModel()">+ Add</button>
+        <button class="btn btn-outline btn-sm" onclick="openInstallRules()" title="Choose which models are charged for Installation even in warranty">🛠️ Installation Rules</button>
       </div>
       <div class="master-add-row"><input type="file" id="model-file" accept=".xlsx,.xls,.csv" style="flex:1;"><button class="btn btn-outline btn-sm" onclick="importModels()">📥 Import</button><button class="btn btn-outline btn-sm" onclick="downloadTemplate('models')">📄 Template</button></div>
       <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">💰 Service charges (Carry-In / Onsite) are set per-model via the ✏️ Edit button below — tick "Onsite Service Applicable" there to enable Onsite for that model.</div>
     </div>
     <div class="card">
       <div class="filter-bar" style="margin-bottom:10px;"><input type="text" id="model-search" placeholder="Search..." oninput="filterModels()" style="flex:1;"></div>
-      <div class="table-wrap"><table><thead><tr><th>Model No</th><th>Name</th><th>Brand</th><th>Type</th><th>Price</th><th>Carry-In ₹</th><th>Onsite ₹</th><th>Action</th></tr></thead>
-      <tbody id="model-tbody">${(function(){var html='';models.forEach(function(m){var bn=brands.find(function(b){return b.id===m.brand_id;})?brands.find(function(b){return b.id===m.brand_id;}).name:'-';var tp=m.printer_type||'-';var pr=m.sale_price?'₹'+Number(m.sale_price).toLocaleString('en-IN'):'-';var ci=m.carry_in_charge!=null?'₹'+Number(m.carry_in_charge).toLocaleString('en-IN'):'-';var os=isModelOnsiteEligible(m)?(m.onsite_charge!=null?'₹'+Number(m.onsite_charge).toLocaleString('en-IN'):'-'):'N/A';html+='<tr><td><b>'+m.model_no+'</b></td><td>'+(m.model_name||'-')+'</td><td>'+bn+'</td><td>'+tp+'</td><td>'+pr+'</td><td>'+ci+'</td><td>'+os+'</td><td><button class="btn-icon" onclick="editModelById(this)" data-id="'+m.id+'">✏️</button><button class="btn-icon" onclick="deleteModelById(this)" data-id="'+m.id+'" style="color:var(--danger)">🗑️</button></td></tr>';});return html;})()}</tbody></table></div>
+      <div class="table-wrap"><table><thead><tr><th>Model No</th><th>Name</th><th>Brand</th><th>Type</th><th>Price</th><th>Carry-In ₹</th><th>Onsite ₹</th><th>Install in Warranty</th><th>Action</th></tr></thead>
+      <tbody id="model-tbody">${models.map(function(m){return _mdlRowHtml(m,brands);}).join('')}</tbody></table></div>
     </div>`;
     window._mModels=models;window._mBrands=brands;
   }else if(tab==='problems'){
@@ -17071,7 +17075,15 @@ async function switchMasterTab(tab,el){
     </div>`;
   }
 }
-function filterModels(){var q=(document.getElementById('model-search')?.value||'').toLowerCase();var ms=(window._mModels||[]).filter(function(m){return m.model_no.toLowerCase().includes(q)||(m.model_name||'').toLowerCase().includes(q);});var b=window._mBrands||[];var tb=document.getElementById('model-tbody');if(!tb)return;var html='';ms.forEach(function(m){var bn='-';for(var bi=0;bi<b.length;bi++){if(b[bi].id===m.brand_id){bn=b[bi].name;break;}}var tp=m.printer_type||'-';var pr=m.sale_price?'₹'+Number(m.sale_price).toLocaleString('en-IN'):'-';html+='<tr><td><b>'+m.model_no+'</b></td><td>'+(m.model_name||'-')+'</td><td>'+bn+'</td><td>'+tp+'</td><td>'+pr+'</td><td><button class="btn-icon" onclick="editModelById(this)" data-id="'+m.id+'">✏️</button><button class="btn-icon" onclick="deleteModelById(this)" data-id="'+m.id+'" style="color:var(--danger)">🗑️</button></td></tr>';});tb.innerHTML=html;}
+function _mdlRowHtml(m,brands){
+  var b=(brands||window._mBrands||[]).find(function(x){return x.id===m.brand_id;});var bn=b?b.name:'-';
+  var tp=m.printer_type||'-';var pr=m.sale_price?'₹'+Number(m.sale_price).toLocaleString('en-IN'):'-';
+  var ci=m.carry_in_charge!=null?'₹'+Number(m.carry_in_charge).toLocaleString('en-IN'):'-';
+  var os=isModelOnsiteEligible(m)?(m.onsite_charge!=null?'₹'+Number(m.onsite_charge).toLocaleString('en-IN'):'-'):'N/A';
+  var ir=m.install_rule==='CHARGEABLE'?'<span style="background:#fef3c7;color:#92400e;border-radius:99px;padding:2px 8px;font-size:11px;font-weight:700;">💰 Chargeable</span>':'<span style="color:#059669;font-size:11px;">🆓 FOC</span>';
+  return '<tr><td><b>'+m.model_no+'</b></td><td>'+(m.model_name||'-')+'</td><td>'+bn+'</td><td>'+tp+'</td><td>'+pr+'</td><td>'+ci+'</td><td>'+os+'</td><td>'+ir+'</td><td><button class="btn-icon" onclick="editModelById(this)" data-id="'+m.id+'">✏️</button><button class="btn-icon" onclick="deleteModelById(this)" data-id="'+m.id+'" style="color:var(--danger)">🗑️</button></td></tr>';
+}
+function filterModels(){var q=(document.getElementById('model-search')?.value||'').toLowerCase();var ms=(window._mModels||[]).filter(function(m){return (m.model_no||'').toLowerCase().includes(q)||(m.model_name||'').toLowerCase().includes(q);});var tb=document.getElementById('model-tbody');if(!tb)return;tb.innerHTML=ms.map(function(m){return _mdlRowHtml(m,window._mBrands);}).join('');}
 function downloadTemplate(type){var templates={"brands":[{"Brand Name":"Canon"}],"subcats":[{"Brand":"Canon","Sub-Category":"ICP"}],"models":[{"Brand":"Canon","Sub-Category":"ICP","Model No":"MF3010","Model Name":"Canon MF3010"},{"Brand":"Canon","Sub-Category":"CSP","Model No":"G3010","Model Name":"Canon G3010"}],"problems":[{"Problem":"Paper Jam"}]};var ws=XLSX.utils.json_to_sheet(templates[type]||[]);var wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Data");XLSX.writeFile(wb,type+"_template.xlsx");}
 function downloadPincodeTemplate(){
   var data=[{pincode:'395001',area:'Surat City',district:'Surat',state:'Gujarat'},{pincode:'395002',area:'Athwa',district:'Surat',state:'Gujarat'},{pincode:'380001',area:'Ahmedabad City',district:'Ahmadabad',state:'Gujarat'}];
@@ -17141,7 +17153,7 @@ async function deleteSubcat(id){if(!confirm('Delete?'))return;await sb('subcateg
 async function addModel(){const bid=document.getElementById('new-model-brand')?.value;const no=document.getElementById('new-model-no')?.value.trim();const nm=document.getElementById('new-model-name')?.value.trim();const tp=document.getElementById('new-model-type')?.value||null;const pr=document.getElementById('new-model-price')?.value;if(!no){alert('Enter model no');return;}await sb('models','POST',{brand_id:bid||null,model_no:no,model_name:nm||null,printer_type:tp||null,sale_price:pr?Number(pr):null});await loadMasterData();switchMasterTab('models',null);}
 // Edit Model - assign/change brand and name
 let _editModelId=null;
-function editModel(id, modelNo, modelName, brandId, subcatId, printerType, salePrice, carryInCharge, onsiteCharge, onsiteApplicable){
+function editModel(id, modelNo, modelName, brandId, subcatId, printerType, salePrice, carryInCharge, onsiteCharge, onsiteApplicable, installRule){
   _editModelId=id;
   const brandOpts=allBrands.map(b=>'<option value="'+b.id+'"'+(b.id===brandId?' selected':'')+'>'+b.name+'</option>').join('');
   const brandSubcats=allSubcats.filter(s=>!brandId||s.brand_id===brandId);
@@ -17179,11 +17191,140 @@ function editModel(id, modelNo, modelName, brandId, subcatId, printerType, saleP
     +'<input type="number" id="em-onsite-charge" value="'+(onsiteCharge||'')+'" min="0" placeholder="e.g. 649" style="width:100%;border:1px solid #e2e8f0;border-radius:8px;padding:8px 12px;font-size:13px;outline:none;box-sizing:border-box;"></div>'
     +'<div id="em-onsite-na-note" style="display:'+(onsiteOn?'none':'block')+';font-size:10px;color:#64748b;">Onsite not applicable — this model will show as Carry-In only, everywhere (call form + chatbot).</div>'
     +'</div>'
+    +'<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:10px 12px;margin-bottom:20px;">'
+    +'<div style="font-size:12px;font-weight:700;color:#92400e;margin-bottom:6px;">🛠️ Installation in Warranty</div>'
+    +'<select id="em-install-rule" style="width:100%;border:1px solid #e2e8f0;border-radius:8px;padding:8px 12px;font-size:13px;outline:none;"><option value="FOC"'+(installRule==='CHARGEABLE'?'':' selected')+'>🆓 FOC — free under warranty (normal warranty call)</option><option value="CHARGEABLE"'+(installRule==='CHARGEABLE'?' selected':'')+'>💰 Chargeable — treated as Non-Warranty (visit charge → approval → payment)</option></select></div>'
     +'<div style="display:flex;gap:10px;justify-content:flex-end;">'
     +'<button onclick="closeEditModelModal()" style="padding:8px 16px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;cursor:pointer;font-size:13px;">Cancel</button>'
     +'<button onclick="saveEditModel()" style="padding:8px 16px;background:#1d4ed8;color:#fff;border:none;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;">💾 Save</button>'
     +'</div></div>';
   document.body.appendChild(div);
+}
+
+// ===== INSTALLATION RULES (which models are charged for Installation even in warranty) =====
+function _mnorm(x){return String(x||'').toLowerCase().replace(/[^a-z0-9]/g,'');}
+function _irList(){return (window._mModels&&window._mModels.length?window._mModels:(allModels||[]));}
+function openInstallRules(){
+  var ex=document.getElementById('modal-install-rules');if(ex)ex.remove();
+  var ov=document.createElement('div');ov.id='modal-install-rules';ov.className='modal-overlay';ov.style.zIndex='10050';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:760px;width:96%;max-height:92vh;display:flex;flex-direction:column;">'
+   +'<div class="modal-header"><h2>🛠️ Installation Rules (Warranty)</h2><button class="close-btn" onclick="document.getElementById(\'modal-install-rules\').remove()">✕</button></div>'
+   +'<div class="modal-body" style="padding:14px 16px;overflow-y:auto;">'
+   +'<div style="font-size:12px;color:#374151;line-height:1.6;margin-bottom:10px;">Models marked <b style="color:#92400e;">💰 Chargeable</b> are treated as <b>Non-Warranty</b> when the problem is <b>Installation</b> (visit charge → approval → payment, as usual). All other models stay <b style="color:#059669;">🆓 FOC</b> — normal warranty call.</div>'
+   +'<div style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:10px;"><div style="font-size:12px;font-weight:700;margin-bottom:4px;">📋 Paste model numbers (one per line or comma separated)</div>'
+   +'<textarea id="ir-paste" rows="3" placeholder="e.g.\nG3010\nGM4070\nTS3470" style="width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13px;"></textarea>'
+   +'<div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;"><button class="btn btn-sm" style="background:#f59e0b;color:#fff;" onclick="irApplyPaste(\'CHARGEABLE\')">💰 Mark these Chargeable</button><button class="btn btn-outline btn-sm" onclick="irApplyPaste(\'FOC\')">🆓 Mark these FOC</button></div></div>'
+   +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center;"><input type="text" id="ir-search" placeholder="Search model..." oninput="irRender()" style="flex:1;min-width:160px;"><select id="ir-filter" onchange="irRender()"><option value="">All models</option><option value="CHARGEABLE">💰 Chargeable only</option><option value="FOC">🆓 FOC only</option></select></div>'
+   +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;"><button class="btn btn-sm" style="background:#f59e0b;color:#fff;" onclick="irApplySelected(\'CHARGEABLE\')">💰 Selected → Chargeable</button><button class="btn btn-outline btn-sm" onclick="irApplySelected(\'FOC\')">🆓 Selected → FOC</button><span id="ir-count" style="font-size:12px;color:var(--text-muted);align-self:center;"></span></div>'
+   +'<div style="max-height:42vh;overflow:auto;border:1px solid var(--border);border-radius:8px;"><table style="width:100%;border-collapse:collapse;font-size:13px;"><thead style="position:sticky;top:0;background:#f1f5f9;"><tr><th style="padding:6px 8px;width:30px;"><input type="checkbox" id="ir-all" onchange="irToggleAll(this.checked)"></th><th style="text-align:left;padding:6px 8px;">Model</th><th style="text-align:left;padding:6px 8px;">Name</th><th style="text-align:left;padding:6px 8px;">Installation in warranty</th></tr></thead><tbody id="ir-body"></tbody></table></div>'
+   +'</div></div>';
+  document.body.appendChild(ov);
+  ov.addEventListener('click',function(e){if(e.target===ov)ov.remove();});
+  irRender();
+}
+function irRender(){
+  var q=(document.getElementById('ir-search')?.value||'').toLowerCase().trim();
+  var f=document.getElementById('ir-filter')?.value||'';
+  var rows=_irList().filter(function(m){
+    var ch=m.install_rule==='CHARGEABLE';
+    if(f==='CHARGEABLE'&&!ch)return false;if(f==='FOC'&&ch)return false;
+    return !q||(m.model_no||'').toLowerCase().includes(q)||(m.model_name||'').toLowerCase().includes(q);
+  });
+  window._irShown=rows;
+  var tb=document.getElementById('ir-body');if(!tb)return;
+  tb.innerHTML=rows.slice(0,600).map(function(m){
+    var ch=m.install_rule==='CHARGEABLE';
+    return '<tr style="border-top:1px solid #f1f5f9;"><td style="padding:5px 8px;"><input type="checkbox" class="ir-chk" value="'+m.id+'"></td><td style="padding:5px 8px;"><b>'+escHtml(m.model_no||'')+'</b></td><td style="padding:5px 8px;color:#64748b;">'+escHtml(m.model_name||'')+'</td><td style="padding:5px 8px;">'+(ch?'<span style="background:#fef3c7;color:#92400e;border-radius:99px;padding:2px 8px;font-size:11px;font-weight:700;">💰 Chargeable</span>':'<span style="color:#059669;font-size:12px;">🆓 FOC</span>')+'</td></tr>';
+  }).join('')||'<tr><td colspan="4" style="padding:14px;text-align:center;color:#94a3b8;">No models</td></tr>';
+  var n=_irList().filter(function(m){return m.install_rule==='CHARGEABLE';}).length;
+  var c=document.getElementById('ir-count');if(c)c.textContent=rows.length+' shown'+(rows.length>600?' (first 600 — use search)':'')+' · '+n+' chargeable in total';
+  var a=document.getElementById('ir-all');if(a)a.checked=false;
+}
+function irToggleAll(on){document.querySelectorAll('#ir-body .ir-chk').forEach(function(x){x.checked=on;});}
+async function _irSave(ids,rule){
+  if(!ids.length)return 0;
+  for(var i=0;i<ids.length;i+=100){
+    var part=ids.slice(i,i+100);
+    await sb('models','PATCH',{install_rule:rule},'?id=in.('+part.join(',')+')');
+  }
+  var set={};ids.forEach(function(x){set[String(x)]=1;});
+  [allModels,window._mModels].forEach(function(arr){(arr||[]).forEach(function(m){if(set[String(m.id)])m.install_rule=rule;});});
+  return ids.length;
+}
+async function irApplySelected(rule){
+  var ids=Array.from(document.querySelectorAll('#ir-body .ir-chk:checked')).map(function(x){return x.value;});
+  if(!ids.length){alert('Tick at least one model first.');return;}
+  try{await _irSave(ids,rule);irRender();if(document.getElementById('model-tbody'))filterModels();}
+  catch(e){_irErr(e);}
+}
+async function irApplyPaste(rule){
+  var raw=document.getElementById('ir-paste')?.value||'';
+  var toks=raw.split(/[\n,;]+/).map(function(x){return x.trim();}).filter(Boolean);
+  if(!toks.length){alert('Paste at least one model number.');return;}
+  var byNorm={};_irList().forEach(function(m){byNorm[_mnorm(m.model_no)]=m;if(m.model_name&&!byNorm[_mnorm(m.model_name)])byNorm[_mnorm(m.model_name)]=m;});
+  var ids=[],miss=[];
+  toks.forEach(function(t){var m=byNorm[_mnorm(t)];if(m){if(ids.indexOf(m.id)===-1)ids.push(m.id);}else miss.push(t);});
+  try{
+    await _irSave(ids,rule);irRender();if(document.getElementById('model-tbody'))filterModels();
+    alert(ids.length+' model(s) marked '+(rule==='CHARGEABLE'?'Chargeable':'FOC')+'.'+(miss.length?'\n\nNot found in Master Data ('+miss.length+'):\n'+miss.slice(0,40).join(', ')+(miss.length>40?' …':''):''));
+  }catch(e){_irErr(e);}
+}
+function _irErr(e){
+  var m=String((e&&e.message)||e);
+  if(/install_rule/i.test(m))alert('The install_rule column is missing in the database.\n\nRun install-rule-column.sql in the Supabase SQL Editor once, then try again.');
+  else alert('Could not save: '+m);
+}
+
+// ----- New Call: auto-treat chargeable installation as Non-Warranty -----
+function _modelForRule(modelNo){
+  var k=_mnorm(modelNo);if(!k)return null;
+  return (allModels||[]).find(function(x){return _mnorm(x.model_no)===k;})||(allModels||[]).find(function(x){return x.model_name&&_mnorm(x.model_name)===k;})||null;
+}
+function applyInstallRule(fromUser){
+  if(window._instApplying)return;
+  var typeEl=document.getElementById('call-type'),modelEl=document.getElementById('call-model'),probEl=document.getElementById('call-problem');
+  if(!typeEl||!modelEl||!probEl)return;
+  var st=window._instRule||(window._instRule={key:'',switched:false,overridden:false});
+  var prob=(probEl.value||'').trim().toLowerCase();
+  var m=_modelForRule(modelEl.value);
+  var hit=!!(m&&m.install_rule==='CHARGEABLE'&&/install/.test(prob));
+  var key=hit?(_mnorm(m.model_no)+'|'+prob):'';
+  if(key!==st.key){
+    // combination changed: undo our own automatic switch if it no longer applies
+    if(st.switched&&!hit&&typeEl.value==='Non-Warranty'){window._instApplying=true;try{typeEl.value='Warranty';handleCallTypeChange();}finally{window._instApplying=false;}}
+    st.key=key;st.switched=false;st.overridden=false;
+  }
+  if(hit&&typeEl.value==='Warranty'){
+    if(fromUser&&st.switched){st.overridden=true;}
+    else if(!st.overridden){
+      window._instApplying=true;
+      try{typeEl.value='Non-Warranty';st.switched=true;handleCallTypeChange();}finally{window._instApplying=false;}
+    }
+  }
+  var box=document.getElementById('call-install-banner');
+  if(!hit){if(box)box.style.display='none';return;}
+  if(!box){
+    box=document.createElement('div');box.id='call-install-banner';
+    var grp=typeEl.closest('.form-group');if(grp&&grp.parentNode)grp.parentNode.insertBefore(box,grp.nextSibling);else return;
+  }
+  box.style.cssText='grid-column:1/-1;border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.5;margin:4px 0 8px;';
+  if(st.overridden||typeEl.value==='Warranty'){
+    box.style.background='#fef2f2';box.style.border='1.5px solid #fca5a5';box.style.color='#991b1b';
+    box.innerHTML='⚠️ <b>'+escHtml(m.model_no)+'</b> installation is normally <b>chargeable</b>, but this call is set to Warranty — no charge will be collected. This will be noted in the call history.';
+  }else{
+    var ch=(document.getElementById('call-service-type')?.value==='On Site')?m.onsite_charge:m.carry_in_charge;
+    box.style.background='#fffbeb';box.style.border='1.5px solid #fcd34d';box.style.color='#92400e';
+    box.innerHTML='💰 <b>'+escHtml(m.model_no)+'</b> installation is <b>chargeable even in warranty</b>. Call type set to <b>Non-Warranty</b> — visit/service charge'+(ch!=null?' <b>₹'+Number(ch).toLocaleString('en-IN')+'</b>':'')+' will be collected (approval → payment, like any Non-Warranty call).';
+  }
+  box.style.display='';
+}
+function _installLogNote(){
+  var st=window._instRule;if(!st||!st.key)return '';
+  var typeEl=document.getElementById('call-type');
+  var m=_modelForRule(document.getElementById('call-model')?.value);
+  var nm=m?m.model_no:'model';
+  if(typeEl&&typeEl.value==='Warranty')return 'Installation of '+nm+' is chargeable as per model rule — warranty chosen manually (charges waived).';
+  return 'Installation of '+nm+' is chargeable even in warranty (model rule) — treated as Non-Warranty.';
 }
 function toggleEditModelOnsiteCharge(applicable){
   var wrap=document.getElementById('em-onsite-charge-wrap');
@@ -17210,7 +17351,10 @@ async function saveEditModel(){
   const onsiteCharge=onsiteApplicable?document.getElementById('em-onsite-charge')?.value:'';
   if(!no){alert('Enter model no');return;}
   try{
-    await sb('models','PATCH',{model_no:no,model_name:name||null,brand_id:brand||null,subcategory_id:subcat||null,printer_type:type||null,sale_price:price?Number(price):null,carry_in_charge:carryInCharge?Number(carryInCharge):null,onsite_applicable:onsiteApplicable,onsite_charge:onsiteCharge?Number(onsiteCharge):null},`?id=eq.${_editModelId}`);
+    var _mBody={model_no:no,model_name:name||null,brand_id:brand||null,subcategory_id:subcat||null,printer_type:type||null,sale_price:price?Number(price):null,carry_in_charge:carryInCharge?Number(carryInCharge):null,onsite_applicable:onsiteApplicable,onsite_charge:onsiteCharge?Number(onsiteCharge):null};
+    _mBody.install_rule=(document.getElementById('em-install-rule')?.value==='CHARGEABLE')?'CHARGEABLE':'FOC';
+    try{await sb('models','PATCH',_mBody,`?id=eq.${_editModelId}`);}
+    catch(_pe){if(/install_rule/i.test(String((_pe&&_pe.message)||_pe))){delete _mBody.install_rule;await sb('models','PATCH',_mBody,`?id=eq.${_editModelId}`);alert('Model saved, but the Installation rule could not be saved: run install-rule-column.sql in Supabase once.');}else throw _pe;}
     document.getElementById('edit-model-modal')?.remove();
     await loadMasterData();switchMasterTab('models',null);
   }catch(e){alert('Error: '+e.message);}
@@ -17262,7 +17406,7 @@ async function editModelById(btn){
     var res=await sb('models','GET',null,'?id=eq.'+id);
     if(!res.length)return;
     var m=res[0];
-    editModel(m.id,m.model_no,m.model_name||'',m.brand_id||'',m.subcategory_id||'',m.printer_type||'',m.sale_price||'',m.carry_in_charge||'',m.onsite_charge||'',m.onsite_applicable);
+    editModel(m.id,m.model_no,m.model_name||'',m.brand_id||'',m.subcategory_id||'',m.printer_type||'',m.sale_price||'',m.carry_in_charge||'',m.onsite_charge||'',m.onsite_applicable,m.install_rule||'');
   }catch(e){alert('Error: '+e.message);}
 }
 async function deleteModel(id){if(!confirm('Delete?'))return;await sb('models','DELETE',null,`?id=eq.${id}`);await loadMasterData();switchMasterTab('models',null);}
