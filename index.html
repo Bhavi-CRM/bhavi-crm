@@ -5997,6 +5997,44 @@ async function savePageCountEdit(id){
     alert('Could not save. Please try again.\n'+(e&&e.message||''));
   }
 }
+async function openProblemEdit(id){
+  if(!_canEditMobile())return;
+  var t=(allTickets||[]).find(function(x){return x.id===id;});
+  if(!t){try{t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];}catch(e){}}
+  if(!t)return;
+  var ex=document.getElementById('modal-problem-edit');if(ex)ex.remove();
+  var opts=ticketProblemFilterOptions().slice(0,400).map(function(p){return '<option value="'+escHtml(p)+'">';}).join('');
+  var ov=document.createElement('div');ov.id='modal-problem-edit';ov.className='modal-overlay';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:440px;"><div class="modal-header"><h2>🔧 Edit Problem</h2><button class="close-btn" onclick="document.getElementById(\'modal-problem-edit\').remove()">✕</button></div>'
+   +'<div class="modal-body" style="padding:16px;display:flex;flex-direction:column;gap:10px;">'
+   +'<div style="font-size:12px;color:#374151;"><b>'+escHtml(t.id)+'</b> — '+escHtml(t.cname||'')+(t.model?' · '+escHtml(t.model):'')+'</div>'
+   +'<div><label style="font-size:12px;font-weight:700;">Problem <span style="color:#dc2626">*</span></label><input type="text" id="pe-problem" list="pe-problem-list" value="'+escHtml(t.problem||'')+'" autocomplete="off" placeholder="Type or pick a problem" style="width:100%;border:1.5px solid var(--border);border-radius:8px;padding:9px 12px;font-size:14px;box-sizing:border-box;"><datalist id="pe-problem-list">'+opts+'</datalist></div>'
+   +'<div style="font-size:11px;color:#6b7280;">Only the problem of this call is changed. The old and new text are saved in the call history.</div></div>'
+   +'<div class="modal-footer" style="display:flex;gap:8px"><button class="btn btn-outline" onclick="document.getElementById(\'modal-problem-edit\').remove()">Cancel</button><button class="btn btn-primary" id="pe-save">Save</button></div></div>';
+  document.body.appendChild(ov);
+  document.getElementById('pe-save').onclick=function(){saveProblemEdit(id);};
+  var inp=document.getElementById('pe-problem');if(inp){inp.onkeydown=function(e){if(e.key==='Enter'){e.preventDefault();saveProblemEdit(id);}};setTimeout(function(){inp.focus();inp.select();},100);}
+}
+async function saveProblemEdit(id){
+  var btn=document.getElementById('pe-save');
+  var nv=(document.getElementById('pe-problem').value||'').trim().replace(/\s+/g,' ');
+  if(!nv){alert('Please enter the problem.');return;}
+  if(btn){btn.disabled=true;btn.textContent='Saving…';}
+  try{
+    var t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];if(!t)throw new Error('Call not found');
+    if((t.problem||'')===nv){var x0=document.getElementById('modal-problem-edit');if(x0)x0.remove();return;}
+    var tl=[...(await _freshTimeline(id,t)),{action:'Problem Updated',by:currentUser.name,at:new Date().toISOString(),note:'Problem: '+(t.problem||'—')+' → '+nv}];
+    await sb('tickets','PATCH',{problem:nv,timeline:tl,updated_at:new Date().toISOString()},'?id=eq.'+encodeURIComponent(id));
+    var lt=(allTickets||[]).find(function(x){return x.id===id;});if(lt){lt.problem=nv;lt.timeline=tl;}
+    var x1=document.getElementById('modal-problem-edit');if(x1)x1.remove();
+    var mt=document.getElementById('modal-ticket');
+    if(mt&&!mt.classList.contains('hidden'))viewTicket(id);
+    _rerenderPage();
+  }catch(e){
+    if(btn){btn.disabled=false;btn.textContent='Save';}
+    alert('Could not save. Please try again.\n'+(e&&e.message||''));
+  }
+}
 async function openMobileEdit(id){
   if(!_canEditMobile())return;
   var t=(allTickets||[]).find(function(x){return x.id===id;});
@@ -6056,7 +6094,7 @@ function ticketRow(t){
     <td><a href="tel:${t.mobile}" class="clickable-phone">📞 ${t.mobile||'-'}</a> <a href="https://wa.me/91${(t.mobile||'').replace(/\D/g,'')}" target="_blank" style="color:#25D366;font-size:13px;text-decoration:none;" title="WhatsApp">💬</a>${_canEditMobile()?` <button onclick="event.stopPropagation();openMobileEdit('${t.id}')" title="Edit mobile numbers" style="border:none;background:none;cursor:pointer;font-size:12px;padding:0 2px;">✏️</button>`:''}${t.alt_mobile?`<div style="font-size:11px;color:var(--text-muted);margin-top:2px;">📞 ${escHtml(t.alt_mobile)}</div>`:''}</td>
     <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${t.area||''}${t.pin?(' - '+t.pin):''}">${t.area||'-'}${t.pin?` <span style="color:var(--text-muted);font-size:11px;">(${t.pin})</span>`:''}</td>
     <td>${t.model||'-'}</td><td>${t.serial||'-'}</td>
-    <td style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${t.problem||''}">${t.problem||'-'}</td>
+    <td style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${(t.problem||'').replace(/"/g,'&quot;')}">${_canEditMobile()?`<button onclick="event.stopPropagation();openProblemEdit('${t.id}')" title="Edit problem" style="border:none;background:none;cursor:pointer;font-size:12px;padding:0 3px 0 0;">✏️</button>`:''}${t.problem||'-'}</td>
     <td><span class="badge badge-warranty">${t.call_type||'-'}</span> <span style="font-size:9px;font-weight:700;padding:1px 5px;border-radius:4px;${isCarryIn?'background:#fed7aa;color:#9a3412;':'background:#bfdbfe;color:#1e40af;'}">${isCarryIn?'🏠 CARRY IN':'📍 ON SITE'}</span></td>
     <td>${t.assigned_name||'<span style="color:var(--danger);font-size:12px;">⚠️ Unassigned</span>'}</td>
     <td>${statusBadge(t.status)}${_payBadge(t)}${t.pending_cancel?` <span style="background:#fecaca;color:#7f1d1d;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;">🚫 Cancel Pending</span>`:''}${t.pending_edit?` <span style="background:#fbbf24;color:#78350f;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;">✏️ Edit</span>`:''}${(t.call_type==='Non-Warranty'||t.call_type==='Non-Warranty Repeat')&&INVOICE_ELIGIBLE_STATUSES.includes(t.status)?(t.invoice_done?` <span style="background:#dcfce7;color:#15803d;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;">✅ Inv</span>`:` <span style="background:#fef3c7;color:#92400e;border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;">🧾 Pending</span>`):''}</td>
