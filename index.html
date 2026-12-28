@@ -9879,24 +9879,45 @@ function _prShowsPrice(){
   var lab=document.getElementById('upd-labor');
   return !!(lab&&lab.type!=='hidden'&&window._currentUpdateTicket&&window._currentUpdateTicket.id===partReqTicketId);
 }
+function _prCallKind(){
+  // 'w' = Warranty/AMC call (parts are free unless marked Chargeable), 'nw' = everything billed, '' = unknown
+  var t=(window._currentUpdateTicket&&window._currentUpdateTicket.id===partReqTicketId)?window._currentUpdateTicket:(allTickets||[]).find(function(x){return x.id===partReqTicketId;});
+  if(!t)return '';
+  var w=t.call_type==='Warranty'||t.call_type==='Warranty Repeat'||t.call_type==='AMC';
+  if(w&&t.warranty_coverage!=='Out of Coverage')return 'w';
+  return 'nw';
+}
+function prSetChg(i,on){var a=window._prStaged||[];if(a[i]){a[i].chg=!!on;prRenderStaged();}}
 function prRenderStaged(){
   var el=document.getElementById('pr-staged');if(!el)return;
   var a=window._prStaged||[];
-  var btn=document.getElementById('pr-submit-btn');
   if(!a.length){el.innerHTML='';return;}
-  var showP=_prShowsPrice(),newSum=0;
+  var kind=_prCallKind(),newPaid=0,nFree=0;
   var rows=a.map(function(x,i){
-    var lp=_prUnitPrice(x.code)*(x.qty||1);newSum+=lp;
-    return '<div style="display:flex;gap:8px;align-items:center;font-size:12.5px;background:var(--bg);border-radius:8px;padding:5px 9px;margin-bottom:4px;"><span style="flex:1;"><b>'+escHtml(x.code)+'</b> — '+escHtml(x.name)+' × '+x.qty+(x.pre?' <span style="color:#0d9488;">(Pre-Dispatched)</span>':'')+'</span>'+(showP?'<b>₹'+lp.toFixed(0)+'</b>':'')+'<button onclick="prRemoveStaged('+i+')" style="border:none;background:none;color:#dc2626;cursor:pointer;font-size:14px;">✕</button></div>';
+    var unit=_prUnitPrice(x.code)*(x.qty||1);
+    var paid=kind==='nw'||(kind==='w'&&x.chg===true);
+    if(paid)newPaid+=unit;else if(kind==='w')nFree++;
+    var sel='';
+    if(kind==='w'){
+      var on='background:#0d9488;color:#fff;border-color:#0d9488;',off='background:#fff;color:#475569;border-color:#cbd5e1;';
+      sel='<div style="display:flex;gap:4px;margin-top:4px;"><button type="button" onclick="prSetChg('+i+',false)" style="flex:1;border:1.5px solid;border-radius:8px;padding:5px 6px;font-size:11.5px;font-weight:700;cursor:pointer;'+(x.chg===true?off:on)+'">🛡️ Under Warranty (free)</button><button type="button" onclick="prSetChg('+i+',true)" style="flex:1;border:1.5px solid;border-radius:8px;padding:5px 6px;font-size:11.5px;font-weight:700;cursor:pointer;'+(x.chg===true?'background:#dc2626;color:#fff;border-color:#dc2626;':off)+'">💰 Chargeable</button></div>';
+    }
+    return '<div style="background:var(--bg);border-radius:8px;padding:6px 9px;margin-bottom:5px;"><div style="display:flex;gap:8px;align-items:center;font-size:12.5px;"><span style="flex:1;"><b>'+escHtml(x.code)+'</b> — '+escHtml(x.name)+' × '+x.qty+(x.pre?' <span style="color:#0d9488;">(Pre-Dispatched)</span>':'')+'</span>'+(paid?'<b>₹'+unit.toFixed(0)+'</b>':'')+'<button onclick="prRemoveStaged('+i+')" style="border:none;background:none;color:#dc2626;cursor:pointer;font-size:14px;">✕</button></div>'+sel+'</div>';
   }).join('');
   var tot='';
-  if(showP){
-    var cur=_estParts(),svc=parseFloat(document.getElementById('upd-labor')?.value)||0,oth=parseFloat(document.getElementById('upd-other')?.value)||0;
+  var lab=document.getElementById('upd-labor');
+  var billed=lab&&lab.type!=='hidden';
+  if(kind==='nw'&&billed){
+    var cur=_estParts(),svc=parseFloat(lab.value)||0,oth=parseFloat(document.getElementById('upd-other')?.value)||0;
     tot='<div style="background:#f0fdf4;border:1.5px solid #16a34a;border-radius:8px;padding:8px 10px;margin-top:6px;font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:space-between;">'
-      +'<span>🔩 Parts (saved ₹'+cur.toFixed(0)+' + new ₹'+newSum.toFixed(0)+'): <b>₹'+(cur+newSum).toFixed(0)+'</b></span>'
-      +'<span>🔧 Service: <b>₹'+svc.toFixed(0)+'</b></span>'
-      +(oth>0?'<span>📎 Other: <b>₹'+oth.toFixed(0)+'</b></span>':'')
-      +'<span style="font-size:14px;font-weight:700;color:#0d9488;">= TOTAL ₹'+(cur+newSum+svc+oth).toFixed(0)+'</span></div>';
+      +'<span>🔩 Parts (saved ₹'+cur.toFixed(0)+' + new ₹'+newPaid.toFixed(0)+'): <b>₹'+(cur+newPaid).toFixed(0)+'</b></span><span>🔧 Service: <b>₹'+svc.toFixed(0)+'</b></span>'+(oth>0?'<span>📎 Other: <b>₹'+oth.toFixed(0)+'</b></span>':'')
+      +'<span style="font-size:14px;font-weight:700;color:#0d9488;">= TOTAL ₹'+(cur+newPaid+svc+oth).toFixed(0)+'</span></div>';
+  }else if(kind==='w'){
+    var cur2=_estParts();
+    tot='<div style="background:'+(newPaid+cur2>0?'#fef2f2':'#f0fdf4')+';border:1.5px solid '+(newPaid+cur2>0?'#fca5a5':'#86efac')+';border-radius:8px;padding:8px 10px;margin-top:6px;font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:space-between;">'
+      +'<span>🛡️ Under warranty (company): <b>'+nFree+' part(s) — free</b></span>'
+      +'<span style="font-weight:700;color:'+(newPaid+cur2>0?'#b91c1c':'#166534')+';">💰 Customer pays: ₹'+(cur2+newPaid).toFixed(0)+(cur2>0?' <span style="font-weight:400;font-size:11px;">(saved ₹'+cur2.toFixed(0)+' + new ₹'+newPaid.toFixed(0)+')</span>':'')+'</span></div>'
+      +(newPaid>0?'<div style="font-size:11px;color:#92400e;margin-top:4px;">Chargeable parts go for customer approval first, like a Non-Warranty call.</div>':'');
   }
   el.innerHTML='<div style="font-size:12px;font-weight:700;color:#0d9488;margin-bottom:4px;">📋 Parts added to list ('+a.length+')</div>'+rows+tot;
 }
@@ -9906,7 +9927,7 @@ function prAddToList(){
   if(!code||!name){alert('⚠️ Please search and select a part first (click it from the search results) before adding.');return false;}
   var qty=parseInt(document.getElementById('req-part-qty').value)||1;
   window._prStaged=window._prStaged||[];
-  window._prStaged.push({code:code,name:name,qty:qty,note:document.getElementById('req-part-note').value||'',pre:!!document.getElementById('req-part-predispatch')?.checked});
+  window._prStaged.push({code:code,name:name,qty:qty,note:document.getElementById('req-part-note').value||'',pre:!!document.getElementById('req-part-predispatch')?.checked,chg:isConsumableCode(code)});
   ['req-part-code','req-part-name','req-part-stock','req-part-note'].forEach(function(i){document.getElementById(i).value='';});
   document.getElementById('req-part-qty').value='1';
   var pd=document.getElementById('req-part-predispatch');if(pd)pd.checked=false;
@@ -9923,7 +9944,7 @@ async function savePartRequestBatch(){
     document.querySelectorAll('.pr-bag-c').forEach(function(c){
       if(!c.checked)return;var i=+c.getAttribute('data-i'),x=window._prBagItems[i];if(!x)return;
       var q=parseInt((document.querySelector('.pr-bag-q[data-i="'+i+'"]')||{}).value)||1;
-      items.push({code:x.code,name:x.name,qty:Math.min(q,x.qty),note:'From engineer bag',pre:false});
+      items.push({code:x.code,name:x.name,qty:Math.min(q,x.qty),note:'From engineer bag',pre:false,chg:isConsumableCode(x.code)});
     });
   }
   items=items.concat(window._prStaged||[]);
@@ -9935,7 +9956,7 @@ async function savePartRequestBatch(){
   try{
     for(var k=0;k<items.length;k++){
       try{
-        var r=await _savePartRequestInner(false,{code:items[k].code,name:items[k].name,qty:items[k].qty,note:items[k].note,pre:items[k].pre,silent:true});
+        var r=await _savePartRequestInner(false,{code:items[k].code,name:items[k].name,qty:items[k].qty,note:items[k].note,pre:items[k].pre,chg:items[k].chg,silent:true});
         if(r&&r.newStatus){lastSt=r.newStatus;if(!worst||rank(r.newStatus)>rank(worst))worst=r.newStatus;if(r.bagNote)note=r.bagNote;done++;}
       }catch(e){failed.push(items[k].code);}
     }
@@ -10536,7 +10557,10 @@ async function _savePartRequestInner(addAnother){
   // status this goes to (see next block).
   const skipsApprovalHere=isW&&!isOOC;
   let isChargeableHere=isConsumableHere;
-  if(skipsApprovalHere&&isConsumableHere){
+  if(skipsApprovalHere&&ov&&typeof ov.chg==='boolean'){
+    // The engineer already picked Warranty / Chargeable for THIS part in the Request Part list — no pop-up.
+    isChargeableHere=ov.chg;
+  }else if(skipsApprovalHere&&isConsumableHere){
     isChargeableHere=await askWarrantyOrChargeable(name||code);
   }
 
@@ -10717,7 +10741,17 @@ function refreshEstimateTotal(){
   var el=document.getElementById('estimate-total-bar');
   if(!el)return;
   var lab=document.getElementById('upd-labor');
-  if(!lab||lab.type==='hidden'){el.style.display='none';return;} // warranty call: no charges
+  if(!lab||lab.type==='hidden'){
+    // Warranty call: nothing is billed — except parts the engineer marked Chargeable
+    var cp=_estParts();
+    if(cp>0){
+      el.style.display='';
+      el.style.background='#fef2f2';el.style.borderColor='#fca5a5';
+      el.innerHTML='<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px 14px;align-items:center;"><span>🛡️ Warranty parts: <b>free</b></span><span style="font-size:15px;font-weight:700;color:#b91c1c;">💰 Customer pays (chargeable parts): ₹'+cp.toFixed(0)+'</span></div>';
+    }else{el.style.display='none';}
+    return;
+  }
+  el.style.background='#f0fdf4';el.style.borderColor='#16a34a';
   var parts=_estParts();
   var svc=parseFloat(lab.value)||0;
   var other=parseFloat(document.getElementById('upd-other')?.value)||0;
@@ -22827,7 +22861,21 @@ async function downloadWeeklyExcel(){
 
 function closeEditModelModal(){var el=document.getElementById('edit-model-modal');if(el)el.remove();}
 function closeEditScModal(){var el=document.getElementById('edit-sc-modal');if(el)el.remove();}
-function openModal(id){document.getElementById(id).classList.remove('hidden');}
+function _modalToTop(id){
+  try{
+    var m=document.getElementById(id);if(!m)return;
+    m.scrollTop=0;
+    m.querySelectorAll('.modal,.modal-body,.modal-content').forEach(function(x){x.scrollTop=0;});
+  }catch(e){}
+}
+function openModal(id){
+  document.getElementById(id).classList.remove('hidden');
+  // A modal that was closed while scrolled down (e.g. at Save) used to re-open at the same
+  // spot — the engineer then had to scroll up to find Visit Start / Work Start. Always start at the top.
+  _modalToTop(id);
+  requestAnimationFrame(function(){_modalToTop(id);});
+  setTimeout(function(){_modalToTop(id);},120);
+}
 document.addEventListener('mousedown',function(e){
   window._mdInsideModal=!!(e.target&&e.target.closest&&e.target.closest('.modal'));
 },true);
