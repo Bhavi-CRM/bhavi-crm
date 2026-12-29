@@ -7106,6 +7106,17 @@ async function saveCall(){
       }
     }catch(_dupErr){/* if the check itself fails, don't block a genuine save on a network hiccup */}
   }
+  // Same Canon SE Call ID already logged → warn before creating a second call
+  try{
+    var _seNew=(data.se_call_id||'').trim();
+    if(_seNew){
+      var _seDup=await sb('tickets','GET',null,'?se_call_id=eq.'+encodeURIComponent(_seNew)+'&select=id,status,cname&limit=3');
+      if(_seDup&&_seDup.length&&!confirm('⚠️ SE Call ID "'+_seNew+'" is already logged:\n\n'+_seDup.map(function(r){return r.id+' — '+(r.status||'')+' — '+(r.cname||'');}).join('\n')+'\n\nSave a duplicate call anyway?')){
+        _savingCall=false;if(_saveBtn){_saveBtn.disabled=false;_saveBtn.textContent='💾 Save Call';}
+        return;
+      }
+    }
+  }catch(_seE){}
   // Sub-Category is mandatory whenever the selected brand actually has
   // sub-categories to pick from (not left on "-- All / General --") — a
   // missing sub-category previously caused a call to not show under the
@@ -34575,11 +34586,18 @@ function _jsScanReadFile(file){
     reader.onload=function(e){
       var img=new Image();
       img.onload=function(){
-        var maxW=1600,scale=Math.min(1,maxW/img.width);
-        var canvas=document.createElement('canvas');
-        canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);
-        canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
-        resolve(canvas.toDataURL('image/jpeg',0.85));
+        // OCR.space's free plan rejects files over 1 MB — shrink step by step until it fits (~950 KB).
+        var steps=[[1600,0.85],[1600,0.7],[1400,0.65],[1200,0.6],[1000,0.55]],out='';
+        for(var si=0;si<steps.length;si++){
+          var maxW=steps[si][0],scale=Math.min(1,maxW/img.width);
+          var canvas=document.createElement('canvas');
+          canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);
+          var cx=canvas.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,canvas.width,canvas.height);
+          cx.drawImage(img,0,0,canvas.width,canvas.height);
+          out=canvas.toDataURL('image/jpeg',steps[si][1]);
+          if(out.length*0.75<950*1024)break;
+        }
+        resolve(out);
       };
       img.onerror=reject;img.src=e.target.result;
     };
@@ -34598,21 +34616,48 @@ async function _jsScanProcess(fileArr){
   if(!fileArr||!fileArr.length)return;
   if(st)st.innerHTML='<span style="color:#4338ca;font-weight:700;">🤖 Screenshot vanchai rahyu chhe... (thodi var lagse)</span>';
   try{
+    if(window._jsScanBusy)return; // ignore a second scan while one is running
+    window._jsScanBusy=true;
     var imgs=[];
+    var extra=fileArr.length>4?(fileArr.length-4):0;
     for(var i=0;i<fileArr.length&&i<4;i++){imgs.push(await _jsScanReadFile(fileArr[i]));}
-    var resp=await fetch(JOBSHEET_SCAN_URL,{
-      method:'POST',
-      headers:{'Content-Type':'application/json','apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY},
-      body:JSON.stringify({images:imgs})
-    });
-    var data=await resp.json();
-    if(data.error)throw new Error(data.error);
+    var ctrl=(typeof AbortController!=='undefined')?new AbortController():null;
+    var tmo=setTimeout(function(){try{ctrl&&ctrl.abort();}catch(e){}},60000);
+    var resp;
+    try{
+      resp=await fetch(JOBSHEET_SCAN_URL,{
+        method:'POST',
+        headers:{'Content-Type':'application/json','apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY},
+        body:JSON.stringify({images:imgs}),
+        signal:ctrl?ctrl.signal:undefined
+      });
+    }finally{clearTimeout(tmo);}
+    var raw=await resp.text(),data={};
+    try{data=JSON.parse(raw);}catch(pe){
+      throw new Error(resp.status===404?'Scan function (jobsheet-scan) deploy thayu nathi':('Server no javab samjayo nahi (HTTP '+resp.status+')'));
+    }
+    if(!resp.ok||data.error)throw new Error(data.error||data.message||('HTTP '+resp.status));
     var f=data.fields||{};
+    try{console.log('[jobsheet-scan] OCR text:',data.ocr_preview,'| engine:',data.model);}catch(e){}
     var filled=applyJobsheetFields(f);
-    if(st)st.innerHTML='<span style="color:#15803d;font-weight:700;">✅ '+filled+' field bharai gaya</span> <span style="color:#64748b;">— niche badhu review kari ne, Model/Problem check kari ne Save karo.</span>';
+    var warn='';
+    if(!filled)warn='<br><span style="color:#b45309;">⚠️ Kai vanchaayu nahi — screenshot saaf/full jobsheet vali lo ane fari try karo.</span>';
+    var mobChk=String(f.mobile||'').replace(/\D/g,'').slice(-10);
+    if(f.mobile&&mobChk.length!==10)warn+='<br><span style="color:#b45309;">⚠️ Mobile no 10 digit no nathi vanchaayo — check karo.</span>';
+    if(extra)warn+='<br><span style="color:#b45309;">ℹ️ Fakt pehla 4 screenshot vaparya, bija '+extra+' chhodi didha.</span>';
+    if(st)st.innerHTML='<span style="color:#15803d;font-weight:700;">✅ '+filled+' field bharai gaya</span> <span style="color:#64748b;">— niche badhu review kari ne, Model/Problem check kari ne Save karo.</span>'+warn+'<span id="js-se-dup"></span>';
+    // Same Canon SE Call ID already logged? (uses the scanned ID, checked on the server)
+    var seV=(document.getElementById('call-se-id')?.value||'').trim();
+    if(seV){
+      sb('tickets','GET',null,'?se_call_id=eq.'+encodeURIComponent(seV)+'&select=id,status,cname&limit=3').then(function(rows){
+        var d=document.getElementById('js-se-dup');
+        if(d&&rows&&rows.length)d.innerHTML='<br><span style="color:#dc2626;font-weight:700;">🚫 Aa SE Call ID pehla thi logged chhe: '+rows.map(function(r){return escHtml(r.id)+' ('+escHtml(r.status||'')+')';}).join(', ')+' — duplicate call na banavo.</span>';
+      }).catch(function(){});
+    }
   }catch(e){
-    if(st)st.innerHTML='<span style="color:#dc2626;font-weight:700;">⚠️ Vanchi na shakayu:</span> <span style="color:#64748b;">'+(e.message||e)+'</span><br><span style="font-size:11px;color:#94a3b8;">Jo "jobsheet-scan" function deploy na thayu hoy to niche na steps juo, athva fields jate bharo.</span>';
-  }
+    var em=(e&&e.name==='AbortError')?'Bahu time lagyo (60 sec) — internet check karo ane fari try karo':(e.message||e);
+    if(st)st.innerHTML='<span style="color:#dc2626;font-weight:700;">⚠️ Vanchi na shakayu:</span> <span style="color:#64748b;">'+escHtml(String(em))+'</span><br><span style="font-size:11px;color:#94a3b8;">Fari scan karo, athva fields jate bharo.</span>';
+  }finally{window._jsScanBusy=false;}
 }
 // Paste-to-scan: Ctrl+V a screenshot straight from the clipboard, but ONLY
 // when the dedicated "Screenshot lidha pachi ahi click kari ne Ctrl+V dabo"
@@ -34623,7 +34668,12 @@ document.addEventListener('paste',function(e){
   var mc=document.getElementById('modal-call');
   if(!mc||mc.classList.contains('hidden'))return;
   var zone=document.getElementById('js-paste-zone');
-  if(!zone||document.activeElement!==zone)return;
+  if(!zone)return;
+  var ae=document.activeElement,tg=ae&&ae.tagName;
+  var typing=tg==='INPUT'||tg==='TEXTAREA'||tg==='SELECT'||(ae&&ae.isContentEditable);
+  // Works when the paste box is focused, or when nothing is being typed in (so Ctrl+V right after
+  // opening New Call also works). Never when the cursor is inside a form field.
+  if(!(ae===zone||!typing))return;
   var items=(e.clipboardData||window.clipboardData)&&(e.clipboardData||window.clipboardData).items;
   if(!items)return;
   var blobs=[];
