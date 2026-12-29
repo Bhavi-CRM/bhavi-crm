@@ -34751,7 +34751,15 @@ function applyJobsheetFields(f){
     }
   }
   // Address: combine street; keep locality out (goes to Area)
-  setText('call-address',f.address);
+  (function(){
+    var ad=String(f.address||'').replace(/\s+/g,' ').trim();
+    if(!ad)return;
+    var l1=ad,l2='';
+    if(ad.length>60){var cutAt=ad.lastIndexOf(' ',60);if(cutAt<30)cutAt=60;l1=ad.slice(0,cutAt).trim();l2=ad.slice(cutAt).trim();}
+    setText('call-address',l1);
+    var a2=document.getElementById('call-address2');
+    if(a2&&l2){a2.value=l2.toUpperCase();a2.style.background='#fef9c3';}
+  })();
   // Model Code comes as "MF465DW II [7188C010AA]" — only the part before the
   // bracket is the actual model no.; the bracketed code is dropped.
   var modelOnly=((f.model||f.model_code||f.model_no||f.model_number||f.product_model||'')+'').split('[')[0].trim();
