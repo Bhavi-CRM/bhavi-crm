@@ -9288,7 +9288,7 @@ async function processApproval(decision){
       if(inspCharges>0&&t&&t.service_type==='On Site'&&!_isW&&!t.payment_mode){
         currentSpares=[];
         var _rjOpen=function(_sr){
-          showPaymentConfirmation({cname:t.cname,call_type:t.call_type,service_charges:inspCharges,noParts:true},function(pd){
+          showPaymentConfirmation({id:t.id,mobile:t.mobile,cname:t.cname,call_type:t.call_type,service_charges:inspCharges,noParts:true,invLabel:'Inspection / Visit charges'},function(pd){
             window._rejPay={tid:approvalTicketId,pd:pd,sr:_sr};
             processApproval('reject');
           });
@@ -9408,11 +9408,16 @@ async function processApproval(decision){
       if(_rjp){
         _rjPatch.payment_mode=_rjp.payment_mode;_rjPatch.payment_splits=_rjp.payment_splits;_rjPatch.service_charges=_rjp.service_charges;
         if(_rjp.payment_notes)_rjPatch.charges_note=(t.charges_note?t.charges_note+'\n':'')+'Payment notes: '+_rjp.payment_notes;
+        if(_rjp.cname)_rjPatch.cname=_rjp.cname;
+        if(_rjp.invoice_info){
+          _rjPatch.invoice_info=_rjp.invoice_info;
+          rejectTl.push({action:'Invoice Details Confirmed',by:currentUser.name,at:new Date().toISOString(),note:_invTlNote(_rjp.invoice_info)});
+        }
       }
       var _rjSr=window._rejPay&&window._rejPay.tid===approvalTicketId?window._rejPay.sr:null;
       if(_rjSr)_csApply(_rjPatch,_rjSr,t);
       window._rejPay=null;
-      try{await sb('tickets','PATCH',_rjPatch,`?id=eq.${approvalTicketId}`);}
+      try{await _patchTicketInv(_rjPatch,approvalTicketId);}
       catch(pe){var _m=String(pe&&pe.message||'');if(_rjPatch.payment_splits&&_m.indexOf('payment_splits')!==-1){delete _rjPatch.payment_splits;await sb('tickets','PATCH',_rjPatch,`?id=eq.${approvalTicketId}`);}else throw pe;}
       closeModal('modal-approval');
       _rerenderPage();
@@ -13650,7 +13655,7 @@ async function renderCustomers(){
         </div>
         <div class="filter-bar"><input type="text" id="cust-search" placeholder="Name, mobile, serial, city..." oninput="filterCustomers()" style="flex:1;"></div>
         <div class="table-wrap"><table>
-          <thead><tr><th>Name</th><th>Mobile</th><th>Serial</th><th>Model</th><th>City</th><th>Address</th><th>Pin</th></tr></thead>
+          <thead><tr><th>Name</th><th>Mobile</th><th>Serial</th><th>Model</th><th>City</th><th>Address</th><th>Pin</th><th>GST</th></tr></thead>
           <tbody id="cust-tbody"></tbody>
         </table></div>
         <div id="cust-pager"></div>
@@ -13658,7 +13663,42 @@ async function renderCustomers(){
     custRenderPage();
   }catch(e){document.getElementById('page-content').innerHTML=`<div class="alert alert-warning">Error: ${e.message}</div>`;}
 }
-function _custRowHtml(c){return `<tr><td><b>${c.cname||'-'}</b></td><td><a href="tel:${c.mobile}" class="clickable-phone">📞 ${c.mobile||'-'}</a> <a href="https://wa.me/91${(c.mobile||'').replace(/\D/g,'')}" target="_blank" style="color:#25D366;font-size:13px;text-decoration:none;" title="WhatsApp">💬</a></td><td>${c.serial||'-'}</td><td>${c.model||'-'}</td><td>${c.city||'-'}</td><td>${c.address||'-'}</td><td>${c.pin||'-'}</td></tr>`;}
+function _custGstCell(c){
+  var can=_canEditMobile()||window._isAcct||window._isPartsAcct;
+  var has=c.gst_no?'<div style="font-size:12px;"><b>'+escHtml(c.gst_no)+'</b><br><span style="color:var(--text-muted);">'+escHtml(c.gst_name||'')+'</span></div>':'<span style="color:var(--text-muted);">—</span>';
+  return has+(can&&c.mobile?' <button class="btn btn-outline btn-sm" style="padding:1px 8px;font-size:11px;" onclick="openCustGst(\''+encodeURIComponent(c.mobile)+'\')">✏️ '+(c.gst_no?'Edit':'Add')+'</button>':'');
+}
+function openCustGst(encMob){
+  var mob=decodeURIComponent(encMob);
+  var c=(window._allCust||[]).find(function(x){return x.mobile===mob&&x.gst_no;})||(window._allCust||[]).find(function(x){return x.mobile===mob;})||{};
+  var ex=document.getElementById('modal-cust-gst');if(ex)ex.remove();
+  var I='border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-size:13px;width:100%;outline:none;box-sizing:border-box;text-transform:uppercase;';
+  var ov=document.createElement('div');ov.id='modal-cust-gst';ov.className='modal-overlay';ov.style.zIndex='10060';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:400px;"><div class="modal-header"><h2>🧾 Customer GST</h2><button class="close-btn" onclick="document.getElementById(\'modal-cust-gst\').remove()">✕</button></div>'
+   +'<div class="modal-body" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;"><div style="font-size:13px;">'+escHtml(c.cname||'')+' · '+escHtml(mob)+'<br><span style="font-size:11px;color:var(--text-muted);">Applies to every product of this mobile number.</span></div>'
+   +'<div><label style="font-size:12px;font-weight:700;">GST name</label><input id="cg-name" value="'+escHtml(c.gst_name||'')+'" style="'+I+'"></div>'
+   +'<div><label style="font-size:12px;font-weight:700;">GST No (blank = remove)</label><input id="cg-no" maxlength="15" value="'+escHtml(c.gst_no||'')+'" style="'+I+'letter-spacing:1px;"></div>'
+   +'<div id="cg-err" style="font-size:12px;color:#dc2626;font-weight:700;min-height:14px;"></div></div>'
+   +'<div class="modal-footer" style="display:flex;gap:8px;"><button class="btn btn-outline" onclick="document.getElementById(\'modal-cust-gst\').remove()">Cancel</button><button class="btn btn-primary" onclick="saveCustGst(\''+encMob+'\')">Save</button></div></div>';
+  document.body.appendChild(ov);
+}
+async function saveCustGst(encMob){
+  var mob=decodeURIComponent(encMob);
+  var gn=(document.getElementById('cg-name').value||'').trim().toUpperCase().replace(/\s+/g,' ');
+  var gno=(document.getElementById('cg-no').value||'').trim().toUpperCase();
+  var err=document.getElementById('cg-err');
+  if(gno&&!_invGstValid(gno)){err.textContent='GST number is not valid (15 characters).';return;}
+  if(gno&&!gn){err.textContent='Enter the GST name too.';return;}
+  try{
+    await sb('customers','PATCH',{gst_name:gno?gn:null,gst_no:gno||null},'?mobile=eq.'+encodeURIComponent(mob));
+    (window._allCust||[]).forEach(function(x){if(x.mobile===mob){x.gst_name=gno?gn:null;x.gst_no=gno||null;}});
+    var m=document.getElementById('modal-cust-gst');if(m)m.remove();
+    custRenderPage();
+  }catch(e){
+    err.textContent=/gst_(no|name)/.test(String(e&&e.message))?'GST columns are missing in the database — run invoice-info-column.sql in Supabase.':'Could not save: '+(e.message||e);
+  }
+}
+function _custRowHtml(c){return `<tr><td><b>${c.cname||'-'}</b></td><td><a href="tel:${c.mobile}" class="clickable-phone">📞 ${c.mobile||'-'}</a> <a href="https://wa.me/91${(c.mobile||'').replace(/\D/g,'')}" target="_blank" style="color:#25D366;font-size:13px;text-decoration:none;" title="WhatsApp">💬</a></td><td>${c.serial||'-'}</td><td>${c.model||'-'}</td><td>${c.city||'-'}</td><td>${c.address||'-'}</td><td>${c.pin||'-'}</td><td>${_custGstCell(c)}</td></tr>`;}
 // Client-side pagination (same pattern as All Tickets) — search/filter runs
 // over the whole fetched list, only the rendered table is paged so the DOM
 // never has to hold thousands of rows at once.
@@ -13687,17 +13727,17 @@ function custPagerHtml(info){
 }
 function custRenderPage(){
   var q=(document.getElementById('cust-search')?.value||'').toLowerCase();
-  var f=q?(window._allCust||[]).filter(c=>[c.cname,c.mobile,c.serial,c.model,c.city,c.address].some(v=>(v||'').toLowerCase().includes(q))):(window._allCust||[]);
+  var f=q?(window._allCust||[]).filter(c=>[c.cname,c.mobile,c.serial,c.model,c.city,c.address,c.gst_no,c.gst_name].some(v=>(v||'').toLowerCase().includes(q))):(window._allCust||[]);
   var info=_custPageSlice(f);
   var tb=document.getElementById('cust-tbody');
-  if(tb)tb.innerHTML=info.slice.map(_custRowHtml).join('')||'<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--text-muted);">No results</td></tr>';
+  if(tb)tb.innerHTML=info.slice.map(_custRowHtml).join('')||'<tr><td colspan="8" style="text-align:center;padding:20px;color:var(--text-muted);">No results</td></tr>';
   var pg=document.getElementById('cust-pager');
   if(pg)pg.innerHTML=custPagerHtml(info);
 }
 function filterCustomers(){window._custPage=1;custRenderPage();}
 function downloadCustTemplate(){const data=[{'Name':'Ramesh Shah','Mobile':'9876543210','Alternate Mobile':'','Serial':'SN123456','Model':'MF3010','Address':'123 Street','City':'Ahmedabad','Pin':'380015','Area':'Ambawadi'}];const ws=XLSX.utils.json_to_sheet(data);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Customers');XLSX.writeFile(wb,'customer_template.xlsx');}
 function importCustomers(){const input=document.createElement('input');input.type='file';input.accept='.xlsx,.xls,.csv';input.onchange=async e=>{const file=e.target.files[0];const r=new FileReader();r.onload=async ev=>{const wb=XLSX.read(ev.target.result,{type:'binary'});const data=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);let count=0,err=0;for(const row of data){const name=row['Name']||row['name']||'';const mobile=String(row['Mobile']||row['mobile']||'');const serial=String(row['Serial']||row['serial']||'IMP-'+Date.now()+'-'+count);const model=row['Model']||row['model']||'';const address=row['Address']||row['address']||'';const city=row['City']||row['city']||'';const pin=String(row['Pin']||row['pin']||'');const area=row['Area']||row['area']||'';const alt=String(row['Alternate Mobile']||'');if(!name&&!mobile){err++;continue;}try{await sb('customers','POST',{serial,model,cname:name,mobile,alt_mobile:alt,address,city,pin,area,updated_at:new Date().toISOString()});count++;}catch(e){try{await sb('customers','PATCH',{model,cname:name,mobile,alt_mobile:alt,address,city,pin,area,updated_at:new Date().toISOString()},`?serial=eq.${serial}`);count++;}catch(e2){err++;}}}alert(`Imported: ${count} | Errors: ${err}`);renderCustomers();};r.readAsBinaryString(file);};input.click();}
-function exportCustomers(){const data=(window._allCust||[]).map(c=>({'Name':c.cname||'','Mobile':c.mobile||'','Alternate Mobile':c.alt_mobile||'','Serial No':c.serial||'','Model':c.model||'','Address':c.address||'','Area':c.area||'','City':c.city||'','State':c.state||'','Pin':c.pin||''}));const ws=XLSX.utils.json_to_sheet(data);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Customers');XLSX.writeFile(wb,'customers_export_'+new Date().toLocaleDateString('en-CA')+'.xlsx');}
+function exportCustomers(){const data=(window._allCust||[]).map(c=>({'Name':c.cname||'','Mobile':c.mobile||'','Alternate Mobile':c.alt_mobile||'','Serial No':c.serial||'','Model':c.model||'','Address':c.address||'','Area':c.area||'','City':c.city||'','State':c.state||'','Pin':c.pin||'','GST Name':c.gst_name||'','GST No':c.gst_no||''}));const ws=XLSX.utils.json_to_sheet(data);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Customers');XLSX.writeFile(wb,'customers_export_'+new Date().toLocaleDateString('en-CA')+'.xlsx');}
 
 // REPORTS - Point 14: Full details
 async function renderReports(){
@@ -23101,6 +23141,7 @@ function _invInfoOf(t){
 }
 function _invGstValid(g){return /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(String(g||'').trim().toUpperCase());}
 function _invParts(ticket){
+  if(ticket.noParts)return [];
   var isW=ticket.call_type&&(ticket.call_type==='Warranty'||ticket.call_type==='Warranty Repeat'||ticket.call_type==='AMC');
   return (currentSpares||[]).filter(function(s){return !isW||isChargeableSpare(s);}).map(function(s){
     var q=parseInt(s.qty||1)||1,r=parseFloat(s.price||0)||0;
@@ -23125,7 +23166,7 @@ function showInvoiceConfirm(ticket,pd,onOk){
    +'<div class="modal-header"><h2>🧾 Invoice Details</h2><button class="close-btn" onclick="document.getElementById(\'modal-invoice-confirm\').remove()">✕</button></div>'
    +'<div class="modal-body" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">'
    +'<div style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.8;">'
-   +'<div>Customer: <b>'+escHtml(cust||'—')+'</b></div><div>Call ID: <b>'+escHtml(ticket.id||'')+'</b></div>'
+   +'<div>Customer: <b>'+escHtml(cust||'—')+'</b></div><div>'+(ticket.invIdLabel||'Call ID')+': <b>'+escHtml(ticket.id||'')+'</b></div>'
    +(seId?'<div>SE Call ID: <b>'+escHtml(seId)+'</b></div>':'')+'</div>'
    +'<div><label style="font-size:12px;font-weight:700;color:#374151;">Does the customer have a GST number?</label>'
    +'<div style="display:flex;gap:16px;margin-top:6px;font-size:13px;"><label><input type="radio" name="ivc-gst" value="no" checked onchange="ivcToggle()"> No GST (bill in customer name)</label><label><input type="radio" name="ivc-gst" value="yes" onchange="ivcToggle()"> Yes, has GST</label></div></div>'
@@ -23136,7 +23177,7 @@ function showInvoiceConfirm(ticket,pd,onOk){
    +'<div style="background:#eff6ff;border:1.5px solid #1d4ed8;border-radius:10px;padding:10px 12px;"><div style="font-size:11px;font-weight:700;color:#1d4ed8;">INVOICE WILL BE MADE IN THE NAME OF</div><div id="ivc-name-prev" style="font-size:16px;font-weight:800;color:#1e3a8a;margin-top:2px;"></div></div>'
    +'<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;"><div style="font-size:12px;font-weight:700;color:#374151;margin-bottom:6px;">Bill details</div>'
    +'<table style="width:100%;font-size:13px;border-collapse:collapse;">'
-   +'<tr><td style="padding:3px 0;">Service / Labour</td><td></td><td style="text-align:right;">'+_invInr(service)+'</td></tr>'
+   +'<tr><td style="padding:3px 0;">'+escHtml(ticket.invLabel||'Service / Labour')+'</td><td></td><td style="text-align:right;">'+_invInr(service)+'</td></tr>'
    +(rows||'')
    +(partsTotal>0?'<tr style="border-top:1px dashed var(--border);"><td style="padding:4px 0;font-weight:600;">Parts total</td><td></td><td style="text-align:right;font-weight:600;">'+_invInr(partsTotal)+'</td></tr>':'')
    +'<tr style="border-top:2px solid var(--border);"><td style="padding:6px 0;font-weight:800;font-size:14px;">TOTAL</td><td></td><td style="text-align:right;font-weight:800;font-size:16px;color:#15803d;">'+_invInr(total)+'</td></tr></table>'
@@ -23153,14 +23194,21 @@ function showInvoiceConfirm(ticket,pd,onOk){
   (async function(){
     try{
       if(!ticket.mobile)return;
-      var rows2=await sb('tickets','GET',null,'?mobile=eq.'+encodeURIComponent(ticket.mobile)+'&invoice_info=not.is.null&select=invoice_info&order=updated_at.desc&limit=5');
-      var prev=(rows2||[]).map(_invInfoOf).find(function(x){return x&&x.has_gst&&x.gst_no;});
+      var prev=null;
+      try{
+        var cr=await sb('customers','GET',null,'?mobile=eq.'+encodeURIComponent(ticket.mobile)+'&gst_no=not.is.null&select=gst_name,gst_no&limit=1');
+        if(cr&&cr[0]&&cr[0].gst_no)prev={has_gst:true,gst_name:cr[0].gst_name,gst_no:cr[0].gst_no};
+      }catch(e0){}
+      if(!prev){
+        var rows2=await sb('tickets','GET',null,'?mobile=eq.'+encodeURIComponent(ticket.mobile)+'&invoice_info=not.is.null&select=invoice_info&order=updated_at.desc&limit=5');
+        prev=(rows2||[]).map(_invInfoOf).find(function(x){return x&&x.has_gst&&x.gst_no;});
+      }
       if(prev&&document.getElementById('ivc-gst-name')&&!document.getElementById('ivc-gst-no').value){
         document.querySelector('input[name="ivc-gst"][value="yes"]').checked=true;
         document.getElementById('ivc-gst-name').value=prev.gst_name||'';
         document.getElementById('ivc-gst-no').value=prev.gst_no||'';
         ivcToggle();
-        var h=document.getElementById('ivc-gst-hint');if(h)h.insertAdjacentHTML('beforeend',' <span style="color:#1d4ed8;">↺ Filled from this customer’s earlier bill — please verify.</span>');
+        var h=document.getElementById('ivc-gst-hint');if(h)h.insertAdjacentHTML('beforeend',' <span style="color:#1d4ed8;">↺ Filled from this customer’s saved GST details — please verify.</span>');
       }
     }catch(e){}
   })();
@@ -23173,7 +23221,7 @@ function ivcToggle(){
   var gno=(document.getElementById('ivc-gst-no')?.value||'').trim();
   var h=document.getElementById('ivc-gst-hint');
   if(h&&yes){
-    var keep=h.innerHTML.indexOf('earlier bill')!==-1?h.innerHTML.slice(h.innerHTML.indexOf('<span')):'';
+    var keep=h.innerHTML.indexOf('saved GST')!==-1?h.innerHTML.slice(h.innerHTML.indexOf('<span')):'';
     if(!gno)h.innerHTML='';
     else if(_invGstValid(gno))h.innerHTML='<span style="color:#15803d;">✔ Valid format · State code '+gno.slice(0,2)+'</span>'+(keep?' '+keep:'');
     else h.innerHTML='<span style="color:#dc2626;">Not a valid GST number format ('+gno.length+'/15)</span>'+(keep?' '+keep:'');
@@ -23201,6 +23249,10 @@ function ivcConfirm(){
     confirmed_by:currentUser.name,confirmed_by_id:currentUser.eng_id||currentUser.user_id||'',
     confirmed_at:new Date().toISOString()
   };
+  if(yes&&C.ticket.mobile){
+    // remember this customer's GST for next time (all rows of this mobile in Customers); ignore if columns not created yet
+    sb('customers','PATCH',{gst_name:gn,gst_no:gno},'?mobile=eq.'+encodeURIComponent(C.ticket.mobile)).catch(function(){});
+  }
   var cb=C.onOk;window._ivc=null;
   var m=document.getElementById('modal-invoice-confirm');if(m)m.remove();
   cb(info);
@@ -23232,16 +23284,21 @@ function _invoiceCardHtml(t){
     +'<div style="margin-top:4px;border-top:1px dashed var(--border);padding-top:4px;">Service: <b>'+_invInr(i.service)+'</b>'+(parts?'<br>Parts: '+parts:'')+'<br>Total: <b style="color:#15803d;font-size:14px;">'+_invInr(i.total)+'</b></div>'
     +'<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Confirmed by '+escHtml(i.confirmed_by||'')+' · '+(i.confirmed_at?new Date(i.confirmed_at).toLocaleString('en-IN'):'')+(i.edited_by?' · edited by '+escHtml(i.edited_by):'')+'</div></div>';
 }
+function _invTaskLine(t){
+  var i=_invInfoOf(t);
+  if(!i||!currentUser||currentUser.role==='engineer'||currentUser.role==='peon')return '';
+  return '<div style="font-size:12px;margin-top:5px;background:#f8fbff;border:1px solid #bfdbfe;border-radius:8px;padding:5px 8px;">🧾 Invoice: <b>'+escHtml(i.invoice_name||'')+'</b>'+(i.has_gst?' · GST <b>'+escHtml(i.gst_no)+'</b>':' · No GST')+' · <b>'+_invInr(i.total)+'</b> <button type="button" class="btn btn-outline btn-sm" style="padding:1px 8px;font-size:11px;" onclick="invCopyAll(\''+t.id+'\',\'field_tasks\')">📋 Copy</button></div>';
+}
 function invCopy(btn,enc){
   var v=decodeURIComponent(enc);
   var done=function(){var o=btn.textContent;btn.textContent='Copied ✓';setTimeout(function(){btn.textContent=o;},1200);};
   if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(v).then(done,function(){prompt('Copy:',v);});
   else{prompt('Copy:',v);}
 }
-async function invCopyAll(id){
+async function invCopyAll(id,tbl){
   var t=null;
-  try{t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];}catch(e){}
-  if(!t)t=(allTickets||[]).find(function(x){return x.id===id;});
+  try{t=(await sb(tbl||'tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];}catch(e){}
+  if(!t&&!tbl)t=(allTickets||[]).find(function(x){return x.id===id;});
   var i=_invInfoOf(t);if(!i)return;
   var txt='Invoice name: '+i.invoice_name+'\n'+(i.has_gst?'GST No: '+i.gst_no+'\n':'GST: No GST\n')+'Call ID: '+(i.call_id||id)+'\n'+(i.se_call_id?'SE Call ID: '+i.se_call_id+'\n':'')
     +'Service: '+_invInr(i.service)+'\n'+(i.parts||[]).map(function(p){return 'Part: '+p.name+' ('+p.code+') '+p.qty+' x '+p.rate+' = '+p.amount;}).join('\n')+((i.parts||[]).length?'\n':'')+'Total: '+_invInr(i.total);
@@ -23325,7 +23382,7 @@ async function confirmPayment(){
   };
   // Real ticket bills (not flat cart/inspection amounts) → invoice name / GST / amounts confirmation first
   var _tk=window._paymentConfirmTicket;
-  if(_tk&&_tk.id&&!_tk.noParts&&data.cname!==undefined){
+  if(_tk&&_tk.id&&data.cname!==undefined){
     showInvoiceConfirm(_tk,data,function(info){data.invoice_info=info;_finish();});
   }else _finish();
 }
@@ -30437,6 +30494,7 @@ function _ftCard(t,ctx){
     +'<div style="font-size:12px;color:'+meta.c+';font-weight:700;margin-top:2px;">'+escHtml(t.task_type||'Other')+(amt!==null&&!isNaN(amt)?' • ₹'+amt.toLocaleString('en-IN'):'')+'</div>'
     +(t.address?'<div style="font-size:12px;color:var(--text-muted);margin-top:3px;">📍 '+escHtml(t.address)+(t.location?' &nbsp;<a href="https://maps.google.com/?q='+encodeURIComponent(t.location)+'" target="_blank" style="color:#2563eb;">Map</a>':'')+'</div>':(t.location?'<div style="font-size:12px;margin-top:3px;"><a href="https://maps.google.com/?q='+encodeURIComponent(t.location)+'" target="_blank" style="color:#2563eb;">📍 Open in Maps</a></div>':''))
     +(t.notes?'<div style="font-size:12px;margin-top:4px;color:var(--text-muted);">💬 '+escQ(t.notes)+'</div>':'')
+    +_invTaskLine(t)
     +'</div>'
     +'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:flex-end;">'
     +'<span style="font-size:11px;background:'+sm.c+'22;color:'+sm.c+';padding:3px 10px;border-radius:99px;font-weight:700;">'+sm.e+' '+sm.t+'</span>'
@@ -30684,7 +30742,7 @@ async function doFtDone(id){
   var amt=parseFloat(t&&t.amount)||0;
   if(amt>0&&!(t&&t.payment_mode)){
     currentSpares=[]; // showPaymentConfirmation's noParts mode ignores this, but keep it clean
-    showPaymentConfirmation({cname:t.customer_name,service_charges:amt,noParts:true},async function(paymentData){
+    showPaymentConfirmation({id:'TASK-'+id,mobile:t.mobile||'',cname:t.customer_name,service_charges:amt,noParts:true,invLabel:(t.task_type||'Cart delivery')+' amount',invIdLabel:'Task ID'},async function(paymentData){
       await _ftFinishDone(id,t,now,paymentData);
     });
     return;
@@ -30700,12 +30758,14 @@ async function _ftFinishDone(id,t,now,paymentData){
       patch.payment_collected_by=currentUser.name;
       patch.payment_collected_by_id=currentUser.eng_id||currentUser.user_id||'';
       if(paymentData.payment_notes)patch.notes=(t&&t.notes?t.notes+'\n':'')+'Payment notes: '+paymentData.payment_notes;
+      if(paymentData.invoice_info){patch.invoice_info=paymentData.invoice_info;patch.invoice_info.call_id='TASK-'+id;}
     }
     try{
       await sb('field_tasks','PATCH',patch,'?id=eq.'+id);
     }catch(pe){
       var _msg=String(pe&&pe.message||'');
-      if(_msg.indexOf('payment_splits')!==-1){delete patch.payment_splits;await sb('field_tasks','PATCH',patch,'?id=eq.'+id);}
+      if(patch.invoice_info&&_msg.indexOf('invoice_info')!==-1){delete patch.invoice_info;alert('⚠️ Task saved, but invoice details could not be stored: run invoice-info-column.sql in Supabase.');await sb('field_tasks','PATCH',patch,'?id=eq.'+id);}
+      else if(_msg.indexOf('payment_splits')!==-1){delete patch.payment_splits;await sb('field_tasks','PATCH',patch,'?id=eq.'+id);}
       else if(_msg.indexOf('payment_collected_by_id')!==-1){delete patch.payment_collected_by_id;delete patch.payment_collected_by;await sb('field_tasks','PATCH',patch,'?id=eq.'+id);}
       else if(_msg.indexOf('payment_collected_by')!==-1){delete patch.payment_collected_by;await sb('field_tasks','PATCH',patch,'?id=eq.'+id);}
       else if(patch.payment_mode&&_msg.indexOf('payment_mode')!==-1){delete patch.payment_mode;delete patch.payment_splits;await sb('field_tasks','PATCH',patch,'?id=eq.'+id);}
