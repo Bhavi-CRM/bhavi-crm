@@ -7825,6 +7825,7 @@ async function viewTicket(id,autoPrint=false){
       </div>
     </div>
     <hr class="divider">
+    ${_invoiceCardHtml(t)}
     <div style="font-size:13px;margin-bottom:10px;"><b>Problem:</b> ${t.problem}${t.description?'<br>'+t.description:''}</div>
     ${t.work_done?`<div style="font-size:13px;margin-bottom:10px;"><b>Action:</b> ${t.work_done}</div>`:''}
     ${t.remarks?`<div style="font-size:13px;margin-bottom:10px;background:var(--bg);padding:8px;border-radius:8px;"><b>Remarks:</b> ${t.remarks}</div>`:''}
@@ -8520,6 +8521,7 @@ async function quickStatusChange(id,status){
     const ptData=Object.assign({},t,{service_charges:isRejectDelivery?(parseFloat(t.final_charges)||parseFloat(t.labor)||0):(parseFloat(t.labor)||parseFloat(t.service_charges)||0)});
     showPaymentConfirmation(ptData,async function(paymentData){
       const tl=[...(await _freshTimeline(id,t)),{action:'Status → Delivered',by:currentUser.name,at:new Date().toISOString(),note:(isRejectDelivery?'Customer collected device after rejecting estimate. ':'')+'Payment collected on delivery.'}];
+      if(paymentData.invoice_info)tl.push({action:'Invoice Details Confirmed',by:currentUser.name,at:new Date().toISOString(),note:_invTlNote(paymentData.invoice_info)});
       const data={
         status:'Delivered',last_status_by:currentUser.name,timeline:tl,updated_at:new Date().toISOString(),
         payment_mode:paymentData.payment_mode,
@@ -8534,9 +8536,10 @@ async function quickStatusChange(id,status){
         payment_collected_by_id:currentUser.eng_id||currentUser.user_id||''
       };
       if(paymentData.cname)data.cname=paymentData.cname;
+      if(paymentData.invoice_info)data.invoice_info=paymentData.invoice_info;
       if(paymentData.payment_notes)data.charges_note=(t.charges_note?t.charges_note+'\n':'')+'Payment notes: '+paymentData.payment_notes;
       try{
-        await sb('tickets','PATCH',data,`?id=eq.${id}`);
+        await _patchTicketInv(data,id);
       }catch(pe){
         const _msg=String(pe&&pe.message);
         if(_msg.indexOf('payment_splits')!==-1){delete data.payment_splits;await sb('tickets','PATCH',data,`?id=eq.${id}`);}
@@ -11102,6 +11105,10 @@ async function saveEngUpdate(){
           data.charges_note=(data.charges_note||'')+(paymentData.payment_notes?'\nPayment notes: '+paymentData.payment_notes:'');
         }
         data.final_charges=paymentData.parts_cost+paymentData.service_charges;
+        if(paymentData.invoice_info){
+          data.invoice_info=paymentData.invoice_info;
+          tl.push({action:'Invoice Details Confirmed',by:currentUser.name,at:new Date().toISOString(),note:_invTlNote(paymentData.invoice_info)});
+        }
         if(_csSr)_csApply(data,_csSr,t);
         await _doSaveEngUpdate(data,id,tl,origStatus,currentSpares,isManualTime,status,t);
         resolve();
@@ -11117,7 +11124,7 @@ async function saveEngUpdate(){
 async function _doSaveEngUpdate(data,id,tl,origStatus,currentSpares,isManualTime,status,t){
   try{
     try{
-      await sb('tickets','PATCH',data,`?id=eq.${id}`);
+      await _patchTicketInv(data,id);
     }catch(pe){
       // jobsheet_photo / attachments / payment_mode column not added yet
       // (setup SQL not run) — don't brick call closing: retry without the
@@ -19270,7 +19277,7 @@ function invBuild(t,hsnMap){
   var modes=[];if(Array.isArray(spl))spl.forEach(function(x){var m=x&&(x.mode||x.payment_mode);if(m&&modes.indexOf(m)===-1)modes.push(m);});
   var st=String(t.state||'Gujarat').trim()||'Gujarat';
   return {no:'',date:new Date().toLocaleDateString('en-CA'),ticket:t.id,se:t.se_call_id||'',mode:modes.join(' / ')||t.payment_mode||'',
-    buyer:{name:t.cname||'',addr:[t.address,t.area,t.city,t.pin].filter(Boolean).join(', '),mobile:t.mobile||'',state:st,code:_INV_STATES[st.toLowerCase()]||'',gstin:''},
+    buyer:{name:((_invInfoOf(t)||{}).invoice_name)||t.cname||'',addr:[t.address,t.area,t.city,t.pin].filter(Boolean).join(', '),mobile:t.mobile||'',state:st,code:_INV_STATES[st.toLowerCase()]||'',gstin:((_invInfoOf(t)||{}).gst_no)||''},
     prod:{brand:t.brand_name||'',model:t.model||'',serial:t.serial||''},items:items,paid:!!t.payment_received};
 }
 function invTotals(inv){
@@ -23082,6 +23089,203 @@ function updatePconfTotal(){
   }
   pconfValidateSplits();
 }
+
+// ===== INVOICE DETAILS CONFIRM (after payment, at call close / delivery) =====
+// The engineer confirms WHO the bill is for (customer or GST party) and WHAT is billed, so the
+// accountant can make the Tally invoice straight from the ticket without phoning anyone.
+// Stored in tickets.invoice_info (jsonb) — see invoice-info-column.sql.
+function _invInfoOf(t){
+  var v=t&&t.invoice_info;
+  if(typeof v==='string'){try{v=JSON.parse(v);}catch(e){v=null;}}
+  return (v&&typeof v==='object')?v:null;
+}
+function _invGstValid(g){return /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(String(g||'').trim().toUpperCase());}
+function _invParts(ticket){
+  var isW=ticket.call_type&&(ticket.call_type==='Warranty'||ticket.call_type==='Warranty Repeat'||ticket.call_type==='AMC');
+  return (currentSpares||[]).filter(function(s){return !isW||isChargeableSpare(s);}).map(function(s){
+    var q=parseInt(s.qty||1)||1,r=parseFloat(s.price||0)||0;
+    return {code:s.code||'',name:s.name||s.code||'Part',qty:q,rate:r,amount:Math.round(q*r*100)/100};
+  }).filter(function(p){return p.amount>0;});
+}
+function _invInr(n){return '₹'+(Math.round((parseFloat(n)||0)*100)/100).toLocaleString('en-IN');}
+function _invTlNote(i){
+  return 'Invoice in name of: '+i.invoice_name+(i.has_gst?' | GSTIN: '+i.gst_no:' | No GST')+' | Service '+_invInr(i.service)+' + Parts '+_invInr(i.parts_total)+' = Total '+_invInr(i.total);
+}
+function showInvoiceConfirm(ticket,pd,onOk){
+  var ex=document.getElementById('modal-invoice-confirm');if(ex)ex.remove();
+  var parts=_invParts(ticket);
+  var service=parseFloat(pd.service_charges)||0,partsTotal=parseFloat(pd.parts_cost)||0,total=service+partsTotal;
+  var listed=parts.reduce(function(a,p){return a+p.amount;},0);
+  var seId=((document.getElementById('upd-se-call-id')?.value)||ticket.se_call_id||'').trim().toUpperCase();
+  var cust=(pd.cname||ticket.cname||'').trim();
+  var I='border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-size:13px;width:100%;outline:none;box-sizing:border-box;';
+  var rows=parts.map(function(p){return '<tr><td style="padding:3px 0;">'+escHtml(p.name)+(p.code?' <span style="color:var(--text-muted);font-size:11px;">('+escHtml(p.code)+')</span>':'')+'</td><td style="text-align:center;">'+p.qty+' × '+_invInr(p.rate)+'</td><td style="text-align:right;">'+_invInr(p.amount)+'</td></tr>';}).join('');
+  var ov=document.createElement('div');ov.id='modal-invoice-confirm';ov.className='modal-overlay';ov.style.zIndex='10060';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:460px;">'
+   +'<div class="modal-header"><h2>🧾 Invoice Details</h2><button class="close-btn" onclick="document.getElementById(\'modal-invoice-confirm\').remove()">✕</button></div>'
+   +'<div class="modal-body" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">'
+   +'<div style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.8;">'
+   +'<div>Customer: <b>'+escHtml(cust||'—')+'</b></div><div>Call ID: <b>'+escHtml(ticket.id||'')+'</b></div>'
+   +(seId?'<div>SE Call ID: <b>'+escHtml(seId)+'</b></div>':'')+'</div>'
+   +'<div><label style="font-size:12px;font-weight:700;color:#374151;">Does the customer have a GST number?</label>'
+   +'<div style="display:flex;gap:16px;margin-top:6px;font-size:13px;"><label><input type="radio" name="ivc-gst" value="no" checked onchange="ivcToggle()"> No GST (bill in customer name)</label><label><input type="radio" name="ivc-gst" value="yes" onchange="ivcToggle()"> Yes, has GST</label></div></div>'
+   +'<div id="ivc-gst-box" style="display:none;flex-direction:column;gap:8px;">'
+   +'<div><label style="font-size:12px;font-weight:700;color:#374151;">GST Name (as per GST certificate)</label><input type="text" id="ivc-gst-name" oninput="ivcToggle()" placeholder="e.g. SYNOPTEK INDIA PVT LTD" style="'+I+'text-transform:uppercase;"></div>'
+   +'<div><label style="font-size:12px;font-weight:700;color:#374151;">GST No (15 characters)</label><input type="text" id="ivc-gst-no" maxlength="15" oninput="this.value=this.value.toUpperCase();ivcToggle()" placeholder="24ABCDE1234F1Z5" style="'+I+'text-transform:uppercase;letter-spacing:1px;"><div id="ivc-gst-hint" style="font-size:11px;margin-top:3px;"></div></div>'
+   +'</div>'
+   +'<div style="background:#eff6ff;border:1.5px solid #1d4ed8;border-radius:10px;padding:10px 12px;"><div style="font-size:11px;font-weight:700;color:#1d4ed8;">INVOICE WILL BE MADE IN THE NAME OF</div><div id="ivc-name-prev" style="font-size:16px;font-weight:800;color:#1e3a8a;margin-top:2px;"></div></div>'
+   +'<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;"><div style="font-size:12px;font-weight:700;color:#374151;margin-bottom:6px;">Bill details</div>'
+   +'<table style="width:100%;font-size:13px;border-collapse:collapse;">'
+   +'<tr><td style="padding:3px 0;">Service / Labour</td><td></td><td style="text-align:right;">'+_invInr(service)+'</td></tr>'
+   +(rows||'')
+   +(partsTotal>0?'<tr style="border-top:1px dashed var(--border);"><td style="padding:4px 0;font-weight:600;">Parts total</td><td></td><td style="text-align:right;font-weight:600;">'+_invInr(partsTotal)+'</td></tr>':'')
+   +'<tr style="border-top:2px solid var(--border);"><td style="padding:6px 0;font-weight:800;font-size:14px;">TOTAL</td><td></td><td style="text-align:right;font-weight:800;font-size:16px;color:#15803d;">'+_invInr(total)+'</td></tr></table>'
+   +((partsTotal>0&&Math.abs(listed-partsTotal)>0.5)?'<div style="font-size:11px;color:#b45309;margin-top:4px;">Note: parts total was edited in the payment step ('+_invInr(partsTotal)+' vs listed '+_invInr(listed)+').</div>':'')
+   +'</div>'
+   +'<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:9px 10px;cursor:pointer;"><input type="checkbox" id="ivc-ok" style="margin-top:3px;" onchange="document.getElementById(\'ivc-err\').textContent=\'\'"> <span>I have read the invoice name, GST and amounts above and confirm they are correct.</span></label>'
+   +'<div id="ivc-err" aria-live="polite" style="font-size:12px;color:#dc2626;font-weight:700;min-height:14px;"></div>'
+   +'</div>'
+   +'<div class="modal-footer" style="display:flex;gap:8px;"><button class="btn btn-outline" onclick="document.getElementById(\'modal-invoice-confirm\').remove()">← Back</button><button class="btn btn-primary" id="ivc-go" onclick="ivcConfirm()">✅ Confirm & Close Call</button></div></div>';
+  document.body.appendChild(ov);
+  window._ivc={ticket:ticket,cust:cust,seId:seId,service:service,parts:parts,partsTotal:partsTotal,total:total,pd:pd,onOk:onOk};
+  ivcToggle();
+  // previous GST details of this customer (if an earlier call was billed with GST) → pre-fill, engineer re-verifies
+  (async function(){
+    try{
+      if(!ticket.mobile)return;
+      var rows2=await sb('tickets','GET',null,'?mobile=eq.'+encodeURIComponent(ticket.mobile)+'&invoice_info=not.is.null&select=invoice_info&order=updated_at.desc&limit=5');
+      var prev=(rows2||[]).map(_invInfoOf).find(function(x){return x&&x.has_gst&&x.gst_no;});
+      if(prev&&document.getElementById('ivc-gst-name')&&!document.getElementById('ivc-gst-no').value){
+        document.querySelector('input[name="ivc-gst"][value="yes"]').checked=true;
+        document.getElementById('ivc-gst-name').value=prev.gst_name||'';
+        document.getElementById('ivc-gst-no').value=prev.gst_no||'';
+        ivcToggle();
+        var h=document.getElementById('ivc-gst-hint');if(h)h.insertAdjacentHTML('beforeend',' <span style="color:#1d4ed8;">↺ Filled from this customer’s earlier bill — please verify.</span>');
+      }
+    }catch(e){}
+  })();
+}
+function ivcToggle(){
+  var C=window._ivc;if(!C)return;
+  var yes=(document.querySelector('input[name="ivc-gst"]:checked')||{}).value==='yes';
+  var box=document.getElementById('ivc-gst-box');if(box)box.style.display=yes?'flex':'none';
+  var gn=(document.getElementById('ivc-gst-name')?.value||'').trim();
+  var gno=(document.getElementById('ivc-gst-no')?.value||'').trim();
+  var h=document.getElementById('ivc-gst-hint');
+  if(h&&yes){
+    var keep=h.innerHTML.indexOf('earlier bill')!==-1?h.innerHTML.slice(h.innerHTML.indexOf('<span')):'';
+    if(!gno)h.innerHTML='';
+    else if(_invGstValid(gno))h.innerHTML='<span style="color:#15803d;">✔ Valid format · State code '+gno.slice(0,2)+'</span>'+(keep?' '+keep:'');
+    else h.innerHTML='<span style="color:#dc2626;">Not a valid GST number format ('+gno.length+'/15)</span>'+(keep?' '+keep:'');
+  }
+  var nm=document.getElementById('ivc-name-prev');
+  if(nm)nm.textContent=(yes&&gn)?gn.toUpperCase():(C.cust||'—').toUpperCase();
+}
+function ivcConfirm(){
+  var C=window._ivc;if(!C)return;
+  var err=document.getElementById('ivc-err');
+  var yes=(document.querySelector('input[name="ivc-gst"]:checked')||{}).value==='yes';
+  var gn=(document.getElementById('ivc-gst-name')?.value||'').trim().toUpperCase().replace(/\s+/g,' ');
+  var gno=(document.getElementById('ivc-gst-no')?.value||'').trim().toUpperCase();
+  if(yes&&!gn){err.textContent='Enter the GST name.';return;}
+  if(yes&&!_invGstValid(gno)){err.textContent='Enter a valid 15-character GST number.';return;}
+  if(!C.cust&&!yes){err.textContent='Customer name is missing — go Back and enter it.';return;}
+  if(!document.getElementById('ivc-ok').checked){err.textContent='Please tick the confirmation box first.';return;}
+  var btn=document.getElementById('ivc-go');if(btn){btn.disabled=true;btn.textContent='Saving...';}
+  var info={
+    invoice_name:(yes?gn:C.cust.toUpperCase()),customer_name:C.cust,
+    has_gst:yes,gst_name:yes?gn:'',gst_no:yes?gno:'',
+    call_id:C.ticket.id,se_call_id:C.seId||'',
+    service:C.service,parts:C.parts,parts_total:C.partsTotal,total:C.total,
+    payment_mode:C.pd.payment_mode||'',
+    confirmed_by:currentUser.name,confirmed_by_id:currentUser.eng_id||currentUser.user_id||'',
+    confirmed_at:new Date().toISOString()
+  };
+  var cb=C.onOk;window._ivc=null;
+  var m=document.getElementById('modal-invoice-confirm');if(m)m.remove();
+  cb(info);
+}
+// Saves a ticket PATCH; if the invoice_info column is not created yet, saves everything else and warns.
+async function _patchTicketInv(data,id){
+  try{return await sb('tickets','PATCH',data,'?id=eq.'+id);}
+  catch(e){
+    if(data.invoice_info&&/invoice_info/.test(String((e&&e.message)||e))){
+      delete data.invoice_info;
+      alert('⚠️ Call saved, but the invoice details could not be stored: the invoice_info column is missing in the database.\n\nAdmin: run invoice-info-column.sql in Supabase. (The details are still noted in the call timeline.)');
+      return await sb('tickets','PATCH',data,'?id=eq.'+id);
+    }
+    throw e;
+  }
+}
+// Read-only card on the ticket view for office roles (copy values straight into Tally)
+function _invoiceCardHtml(t){
+  var i=_invInfoOf(t);
+  if(!i||!currentUser||currentUser.role==='engineer'||currentUser.role==='peon')return '';
+  var canEdit=_canEditMobile()||window._isAcct||window._isPartsAcct;
+  var cp=function(label,val){return val?'<div style="display:flex;gap:6px;align-items:center;"><span style="color:var(--text-muted);min-width:92px;">'+label+'</span><b style="word-break:break-word;">'+escHtml(val)+'</b><button type="button" title="Copy" onclick="invCopy(this,\''+encodeURIComponent(val)+'\')" style="border:none;background:#e0f2fe;color:#0369a1;border-radius:6px;padding:1px 7px;font-size:11px;cursor:pointer;">Copy</button></div>':'';};
+  var parts=(i.parts||[]).map(function(p){return escHtml(p.name)+' ('+p.qty+' × '+_invInr(p.rate)+' = '+_invInr(p.amount)+')';}).join('<br>');
+  return '<div style="border:1.5px solid #1d4ed8;background:#f8fbff;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:13px;line-height:1.7;">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:4px;"><b style="color:#1d4ed8;">🧾 Invoice Details (confirmed by engineer)</b><span style="display:flex;gap:6px;"><button type="button" class="btn btn-outline btn-sm" style="padding:2px 9px;font-size:11px;" onclick="invCopyAll(\''+t.id+'\')">📋 Copy all</button>'+(canEdit?'<button type="button" class="btn btn-outline btn-sm" style="padding:2px 9px;font-size:11px;" onclick="openInvoiceEdit(\''+t.id+'\')">✏️ Edit</button>':'')+'</span></div>'
+    +cp('Invoice name',i.invoice_name)
+    +(i.has_gst?cp('GST No',i.gst_no):'<div><span style="color:var(--text-muted);min-width:92px;display:inline-block;">GST</span> <b>No GST</b></div>')
+    +cp('Call ID',i.call_id||t.id)+cp('SE Call ID',i.se_call_id)
+    +'<div style="margin-top:4px;border-top:1px dashed var(--border);padding-top:4px;">Service: <b>'+_invInr(i.service)+'</b>'+(parts?'<br>Parts: '+parts:'')+'<br>Total: <b style="color:#15803d;font-size:14px;">'+_invInr(i.total)+'</b></div>'
+    +'<div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Confirmed by '+escHtml(i.confirmed_by||'')+' · '+(i.confirmed_at?new Date(i.confirmed_at).toLocaleString('en-IN'):'')+(i.edited_by?' · edited by '+escHtml(i.edited_by):'')+'</div></div>';
+}
+function invCopy(btn,enc){
+  var v=decodeURIComponent(enc);
+  var done=function(){var o=btn.textContent;btn.textContent='Copied ✓';setTimeout(function(){btn.textContent=o;},1200);};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(v).then(done,function(){prompt('Copy:',v);});
+  else{prompt('Copy:',v);}
+}
+async function invCopyAll(id){
+  var t=null;
+  try{t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];}catch(e){}
+  if(!t)t=(allTickets||[]).find(function(x){return x.id===id;});
+  var i=_invInfoOf(t);if(!i)return;
+  var txt='Invoice name: '+i.invoice_name+'\n'+(i.has_gst?'GST No: '+i.gst_no+'\n':'GST: No GST\n')+'Call ID: '+(i.call_id||id)+'\n'+(i.se_call_id?'SE Call ID: '+i.se_call_id+'\n':'')
+    +'Service: '+_invInr(i.service)+'\n'+(i.parts||[]).map(function(p){return 'Part: '+p.name+' ('+p.code+') '+p.qty+' x '+p.rate+' = '+p.amount;}).join('\n')+((i.parts||[]).length?'\n':'')+'Total: '+_invInr(i.total);
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(function(){alert('Invoice details copied.');},function(){prompt('Copy:',txt);});
+  else prompt('Copy:',txt);
+}
+async function openInvoiceEdit(id){
+  var t=(allTickets||[]).find(function(x){return x.id===id;});
+  if(!t||!_invInfoOf(t)){try{t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];}catch(e){}}
+  var i=_invInfoOf(t);if(!i)return;
+  var ex=document.getElementById('modal-invoice-edit');if(ex)ex.remove();
+  var I='border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-size:13px;width:100%;outline:none;box-sizing:border-box;text-transform:uppercase;';
+  var ov=document.createElement('div');ov.id='modal-invoice-edit';ov.className='modal-overlay';ov.style.zIndex='10060';
+  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:420px;"><div class="modal-header"><h2>✏️ Edit Invoice Name / GST</h2><button class="close-btn" onclick="document.getElementById(\'modal-invoice-edit\').remove()">✕</button></div>'
+   +'<div class="modal-body" style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">'
+   +'<div><label style="font-size:12px;font-weight:700;">Invoice name</label><input id="ive-name" value="'+escHtml(i.invoice_name||'')+'" style="'+I+'"></div>'
+   +'<div><label style="font-size:12px;font-weight:700;">GST name</label><input id="ive-gname" value="'+escHtml(i.gst_name||'')+'" style="'+I+'"></div>'
+   +'<div><label style="font-size:12px;font-weight:700;">GST No (leave blank if no GST)</label><input id="ive-gno" maxlength="15" value="'+escHtml(i.gst_no||'')+'" style="'+I+'letter-spacing:1px;"></div>'
+   +'<div id="ive-err" style="font-size:12px;color:#dc2626;font-weight:700;min-height:14px;"></div></div>'
+   +'<div class="modal-footer" style="display:flex;gap:8px;"><button class="btn btn-outline" onclick="document.getElementById(\'modal-invoice-edit\').remove()">Cancel</button><button class="btn btn-primary" onclick="saveInvoiceEdit(\''+id+'\')">Save</button></div></div>';
+  document.body.appendChild(ov);
+}
+async function saveInvoiceEdit(id){
+  var t=(allTickets||[]).find(function(x){return x.id===id;});
+  if(!t||!_invInfoOf(t)){try{t=(await sb('tickets','GET',null,'?id=eq.'+encodeURIComponent(id)))[0];}catch(e){}}
+  var i=Object.assign({},_invInfoOf(t));
+  var nm=(document.getElementById('ive-name').value||'').trim().toUpperCase().replace(/\s+/g,' ');
+  var gn=(document.getElementById('ive-gname').value||'').trim().toUpperCase().replace(/\s+/g,' ');
+  var gno=(document.getElementById('ive-gno').value||'').trim().toUpperCase();
+  var err=document.getElementById('ive-err');
+  if(!nm){err.textContent='Invoice name is required.';return;}
+  if(gno&&!_invGstValid(gno)){err.textContent='GST number is not valid (15 characters).';return;}
+  var old=i.invoice_name+' / '+(i.gst_no||'no GST');
+  i.invoice_name=nm;i.gst_name=gn;i.gst_no=gno;i.has_gst=!!gno;i.edited_by=currentUser.name;i.edited_at=new Date().toISOString();
+  try{
+    var tl=[...(await _freshTimeline(id,t)),{action:'Invoice Details Edited',by:currentUser.name,at:new Date().toISOString(),note:old+' → '+nm+' / '+(gno||'no GST')}];
+    await sb('tickets','PATCH',{invoice_info:i,timeline:tl,updated_at:new Date().toISOString()},'?id=eq.'+encodeURIComponent(id));
+    var m=document.getElementById('modal-invoice-edit');if(m)m.remove();
+    try{closeModal('modal-ticket');}catch(e){}
+    _rerenderPage();
+    setTimeout(function(){try{viewTicket(id);}catch(e){}},300);
+  }catch(e){err.textContent='Could not save: '+(e.message||e);}
+}
+
 async function confirmPayment(){
   var rows=document.querySelectorAll('.pconf-split-row');
   var splits=[];
@@ -23096,7 +23300,6 @@ async function confirmPayment(){
   if(!splits.length){alert('Please enter at least one payment amount and mode.');return;}
   if(missingMode){alert('Please select a payment mode for every amount entered.');return;}
   if(!pconfValidateSplits()){alert('The split amounts must add up to the Total Amount shown.');return;}
-  var mEl=document.getElementById('modal-payment-confirm');if(mEl)mEl.remove();
   // payment_mode stays a single readable string for backward compatibility
   // with everywhere else in the app that already filters/displays on it —
   // "Cash" for the common single-mode case, "Split (Cash + Online)" when
@@ -23111,11 +23314,20 @@ async function confirmPayment(){
     parts_cost:parseFloat(document.getElementById('pconf-parts')?.value||0)||0,
     payment_notes:(document.getElementById('pconf-notes')?.value||'').trim()
   };
-  if(window._paymentConfirmCallback){
-    window._paymentConfirmCallback(data);
-    delete window._paymentConfirmCallback;
-    delete window._paymentConfirmTicket;
-  }
+  var _finish=function(){
+    var mEl=document.getElementById('modal-payment-confirm');if(mEl)mEl.remove();
+    if(window._paymentConfirmCallback){
+      var cb=window._paymentConfirmCallback;
+      delete window._paymentConfirmCallback;
+      delete window._paymentConfirmTicket;
+      cb(data);
+    }
+  };
+  // Real ticket bills (not flat cart/inspection amounts) → invoice name / GST / amounts confirmation first
+  var _tk=window._paymentConfirmTicket;
+  if(_tk&&_tk.id&&!_tk.noParts&&data.cname!==undefined){
+    showInvoiceConfirm(_tk,data,function(info){data.invoice_info=info;_finish();});
+  }else _finish();
 }
 
 function closeModal(id){
