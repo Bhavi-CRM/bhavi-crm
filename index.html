@@ -23741,16 +23741,16 @@ function showInvoiceConfirm(ticket,pd,onOk){
   var seId=((document.getElementById('upd-se-call-id')?.value)||ticket.se_call_id||'').trim().toUpperCase();
   var cust=(pd.cname||ticket.cname||'').trim();
   var I='border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-size:13px;width:100%;outline:none;box-sizing:border-box;';
-  var rows=parts.map(function(p){return '<tr><td style="padding:3px 0;">'+escHtml(p.name)+(p.code?' <span style="color:var(--text-muted);font-size:11px;">('+escHtml(p.code)+')</span>':'')+'</td><td style="text-align:center;">'+p.qty+' × '+_invInr(p.rate)+'</td><td style="text-align:right;">'+_invInr(p.amount)+'</td></tr>';}).join('');
+  var rows=parts.map(function(p){return '<tr><td style="padding:5px 8px 5px 0;word-break:break-word;">'+escHtml(p.name)+(p.code?' <span style="color:var(--text-muted);font-size:11px;">('+escHtml(p.code)+')</span>':'')+'<div style="font-size:11.5px;color:var(--text-muted);">'+p.qty+' × '+_invInr(p.rate)+'</div></td><td style="text-align:right;white-space:nowrap;vertical-align:top;padding:5px 0;">'+_invInr(p.amount)+'</td></tr>';}).join('');
   var ov=document.createElement('div');ov.id='modal-invoice-confirm';ov.className='modal-overlay';ov.style.zIndex='10060';
-  ov.innerHTML='<div class="modal" onclick="event.stopPropagation()" style="max-width:460px;">'
+  ov.innerHTML='<style>#modal-invoice-confirm .modal{overflow-x:hidden}#modal-invoice-confirm .ivc-b>*{flex-shrink:0!important;margin-bottom:12px}#modal-invoice-confirm .ivc-b{display:block!important;overflow-y:auto;overflow-x:hidden}#modal-invoice-confirm #ivc-gst-box{margin-bottom:12px}#modal-invoice-confirm input[type=radio],#modal-invoice-confirm input[type=checkbox]{width:auto;flex:none}#modal-invoice-confirm table{table-layout:auto;width:100%!important;min-width:0!important;font-size:13px!important}#modal-invoice-confirm td{padding:4px 0!important;border-bottom:1px solid #eef2f7}</style><div class="modal" onclick="event.stopPropagation()" style="max-width:460px;">'
    +'<div class="modal-header"><h2>🧾 Invoice Details</h2><button class="close-btn" onclick="document.getElementById(\'modal-invoice-confirm\').remove()">✕</button></div>'
-   +'<div class="modal-body" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px;">'
+   +'<div class="modal-body ivc-b" style="padding:14px 16px;">'
    +'<div style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.8;">'
    +'<div>Customer: <b>'+escHtml(cust||'—')+'</b></div><div>'+(ticket.invIdLabel||'Call ID')+': <b>'+escHtml(ticket.id||'')+'</b></div>'
    +(seId?'<div>SE Call ID: <b>'+escHtml(seId)+'</b></div>':'')+'</div>'
    +'<div><label style="font-size:12px;font-weight:700;color:#374151;">Does the customer have a GST number?</label>'
-   +'<div style="display:flex;gap:16px;margin-top:6px;font-size:13px;"><label><input type="radio" name="ivc-gst" value="no" checked onchange="ivcToggle()"> No GST (bill in customer name)</label><label><input type="radio" name="ivc-gst" value="yes" onchange="ivcToggle()"> Yes, has GST</label></div></div>'
+   +'<div style="display:flex;flex-direction:column;gap:8px;margin-top:6px;font-size:13px;"><label style="display:flex;gap:8px;align-items:center;"><input type="radio" name="ivc-gst" value="no" checked onchange="ivcToggle()"> No GST (bill in customer name)</label><label style="display:flex;gap:8px;align-items:center;"><input type="radio" name="ivc-gst" value="yes" onchange="ivcToggle()"> Yes, has GST</label></div></div>'
    +'<div id="ivc-gst-box" style="display:none;flex-direction:column;gap:8px;">'
    +'<div><label style="font-size:12px;font-weight:700;color:#374151;">GST Name (as per GST certificate)</label><input type="text" id="ivc-gst-name" oninput="ivcToggle()" placeholder="e.g. SYNOPTEK INDIA PVT LTD" style="'+I+'text-transform:uppercase;"></div>'
    +'<div><label style="font-size:12px;font-weight:700;color:#374151;">GST No (15 characters)</label><input type="text" id="ivc-gst-no" maxlength="15" oninput="this.value=this.value.toUpperCase();ivcToggle()" placeholder="24ABCDE1234F1Z5" style="'+I+'text-transform:uppercase;letter-spacing:1px;"><div id="ivc-gst-hint" style="font-size:11px;margin-top:3px;"></div></div>'
@@ -23758,10 +23758,10 @@ function showInvoiceConfirm(ticket,pd,onOk){
    +'<div style="background:#eff6ff;border:1.5px solid #1d4ed8;border-radius:10px;padding:10px 12px;"><div style="font-size:11px;font-weight:700;color:#1d4ed8;">INVOICE WILL BE MADE IN THE NAME OF</div><div id="ivc-name-prev" style="font-size:16px;font-weight:800;color:#1e3a8a;margin-top:2px;"></div></div>'
    +'<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;"><div style="font-size:12px;font-weight:700;color:#374151;margin-bottom:6px;">Bill details</div>'
    +'<table style="width:100%;font-size:13px;border-collapse:collapse;">'
-   +'<tr><td style="padding:3px 0;">'+escHtml(ticket.invLabel||'Service / Labour')+'</td><td></td><td style="text-align:right;">'+_invInr(service)+'</td></tr>'
+   +'<tr><td style="padding:3px 0;">'+escHtml(ticket.invLabel||'Service / Labour')+'</td><td style="text-align:right;white-space:nowrap;">'+_invInr(service)+'</td></tr>'
    +(rows||'')
-   +(partsTotal>0?'<tr style="border-top:1px dashed var(--border);"><td style="padding:4px 0;font-weight:600;">Parts total</td><td></td><td style="text-align:right;font-weight:600;">'+_invInr(partsTotal)+'</td></tr>':'')
-   +'<tr style="border-top:2px solid var(--border);"><td style="padding:6px 0;font-weight:800;font-size:14px;">TOTAL</td><td></td><td style="text-align:right;font-weight:800;font-size:16px;color:#15803d;">'+_invInr(total)+'</td></tr></table>'
+   +(partsTotal>0?'<tr style="border-top:1px dashed var(--border);"><td style="padding:4px 0;font-weight:600;">Parts total</td><td style="text-align:right;font-weight:600;white-space:nowrap;">'+_invInr(partsTotal)+'</td></tr>':'')
+   +'<tr style="border-top:2px solid var(--border);"><td style="padding:6px 0;font-weight:800;font-size:14px;">TOTAL</td><td style="text-align:right;font-weight:800;font-size:16px;color:#15803d;white-space:nowrap;">'+_invInr(total)+'</td></tr></table>'
    +((partsTotal>0&&Math.abs(listed-partsTotal)>0.5)?'<div style="font-size:11px;color:#b45309;margin-top:4px;">Note: parts total was edited in the payment step ('+_invInr(partsTotal)+' vs listed '+_invInr(listed)+').</div>':'')
    +'</div>'
    +'<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:9px 10px;cursor:pointer;"><input type="checkbox" id="ivc-ok" style="margin-top:3px;" onchange="document.getElementById(\'ivc-err\').textContent=\'\'"> <span>I have read the invoice name, GST and amounts above and confirm they are correct.</span></label>'
